@@ -3,24 +3,28 @@
  * Use bffgen from JavaScript/TypeScript code
  */
 
-const { execSync: nodeExecSync, spawn } = require("child_process");
-const path = require("path");
-const { getBinaryName } = require("../scripts/platform");
+"use strict";
 
-const BINARY_PATH = path.join(__dirname, "..", "bin", getBinaryName());
+const { execFileSync, spawn } = require("child_process");
+const { findBinary, ensureBinary } = require("./binary");
+
+function syncBinary() {
+  const binary = findBinary();
+  if (!binary) {
+    throw new Error("bffgen binary not available yet; call an async function (e.g. exec) once to download it");
+  }
+  return binary;
+}
 
 /**
- * Execute bffgen command synchronously
+ * Execute bffgen command synchronously. Arguments are passed to the binary directly, never
+ * through a shell, so they need no quoting or escaping.
  * @param {string[]} args - Command arguments
- * @param {Object} options - Execution options
- * @returns {Buffer} - Command output
+ * @param {Object} options - child_process.execFileSync options
+ * @returns {string} - Command output
  */
 function execBffgenSync(args, options = {}) {
-  const command = `"${BINARY_PATH}" ${args.join(" ")}`;
-  return nodeExecSync(command, {
-    encoding: "utf8",
-    ...options,
-  });
+  return execFileSync(syncBinary(), args, { encoding: "utf8", ...options });
 }
 
 /**
@@ -29,9 +33,10 @@ function execBffgenSync(args, options = {}) {
  * @param {Object} options - Execution options
  * @returns {Promise<string>} - Command output
  */
-function exec(args, options = {}) {
+async function exec(args, options = {}) {
+  const binary = await ensureBinary();
   return new Promise((resolve, reject) => {
-    const child = spawn(BINARY_PATH, args, {
+    const child = spawn(binary, args, {
       ...options,
       cwd: options.cwd || process.cwd(),
     });
