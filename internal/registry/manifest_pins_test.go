@@ -40,8 +40,8 @@ func TestNodeCommonSettings(t *testing.T) {
 	if v := m.NodeSetting("yarn"); !strings.HasPrefix(v, "4.") {
 		t.Errorf("nodejs-common.yarn = %q: generated projects are set up for Yarn 4 (.yarnrc.yml nodeLinker)", v)
 	}
-	if v := m.NodeSetting("node_version"); v != ">=22" {
-		t.Errorf("nodejs-common.node_version = %q, want >=22", v)
+	if v := m.NodeSetting("node_version"); v != "^22.20.0 || >=24" {
+		t.Errorf("nodejs-common.node_version = %q, want ^22.20.0 || >=24", v)
 	}
 	if v := m.NodeSetting("docker_node_image"); !strings.HasPrefix(v, "node:") {
 		t.Errorf("nodejs-common.docker_node_image = %q", v)

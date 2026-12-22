@@ -96,10 +96,10 @@ See [Generated routes](https://github.com/RichGod93/bffgen/blob/master/docs/NODE
 
 - JWT authentication middleware, rate limiting, CORS and Helmet security headers
 - `/health` endpoint and graceful shutdown
-- Structured logging (Winston for Express, Pino for Fastify)
-- Swagger UI at `/api-docs`
-- ESLint 9 and Jest set up: a fresh project passes `lint` and `test` with npm, pnpm and Yarn
-- Node.js 22 or later (`engines`); production Dockerfile on `node:24-alpine`, running as a non-root user
+- Logging: Pino (JSON) for Fastify; for Express one line per request, plus a Winston logger in `src/utils/logger.js`
+- Swagger UI at `/api-docs` for `docs/openapi.json`, which `bffgen generate` writes from the config (off in production unless `API_DOCS=true`)
+- ESLint 10 and Jest set up: a fresh project passes `lint` and `test` with npm, pnpm and Yarn
+- Node.js 22.20+ or 24+ (`engines`); production Dockerfile on `node:24-alpine`, running as a non-root user
 - Request IDs: a well-formed `X-Request-ID` is kept (otherwise generated), returned and forwarded to backends
 - Dependencies with no known production vulnerabilities at release time (`npm audit --omit=dev`)
 - Aggregation routes from config: `"aggregates"` combine several backends in one `GET` endpoint,

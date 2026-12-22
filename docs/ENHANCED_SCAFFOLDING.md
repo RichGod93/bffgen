@@ -218,8 +218,7 @@ my-bff/
 
 - `winston` - Logging
 - `morgan` - HTTP request logging
-- `swagger-ui-express` - API documentation
-- `swagger-jsdoc` - JSDoc to OpenAPI
+- `swagger-ui-express` - serves `docs/openapi.json` (written by `bffgen generate`) at `/api-docs`
 - `jest` - Testing framework
 - `supertest` - HTTP testing
 - `nock` - HTTP mocking
@@ -391,7 +390,7 @@ If you have an existing bffgen Node.js project:
 4. **Update package.json**:
    ```bash
    # Add new dependencies from template
-   npm install winston morgan swagger-ui-express swagger-jsdoc jest supertest nock
+   npm install winston morgan swagger-ui-express jest supertest nock
    ```
 
 ## Troubleshooting

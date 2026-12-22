@@ -224,8 +224,8 @@ func addTemplateNodeJS(templateName string) error {
 		backend := map[string]interface{}{
 			"name":    serviceName,
 			"baseUrl": templateService.BaseURL,
-			"timeout": 30000,
-			"retries": 3,
+			"timeout": defaultBackendTimeoutMs,
+			"retries": defaultBackendRetries,
 			"healthCheck": map[string]interface{}{
 				"enabled":  true,
 				"path":     "/health",

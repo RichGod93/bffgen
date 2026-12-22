@@ -130,6 +130,13 @@ func generateNodeJS() error {
 		}
 	}
 
+	// docs/openapi.json, served at /api-docs by src/config/swagger-setup.js
+	docs, err := openAPIJSON(config)
+	if err != nil {
+		return err
+	}
+	files[openAPIFile] = docs
+
 	progress.Success("Configuration loaded")
 
 	// Plan every write before making any, so an error (e.g. a corrupt manifest) writes nothing
@@ -229,6 +236,9 @@ func generateNodeJS() error {
 }
 
 // jsStringArray renders values as a JS array literal, e.g. ['admin', 'support']
+// openAPIFile is the OpenAPI document generate writes for Node.js projects
+const openAPIFile = "docs/openapi.json"
+
 func jsStringArray(values []string) string {
 	parts := make([]string, len(values))
 	for i, v := range values {

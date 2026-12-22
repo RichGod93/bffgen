@@ -129,3 +129,32 @@ func TestNodePackageManagerResolution(t *testing.T) {
 		t.Error("poetry is not a Node.js package manager")
 	}
 }
+
+func TestOpenAPIJSONUsesTemplatedPaths(t *testing.T) {
+	config := map[string]interface{}{
+		"project": map[string]interface{}{"name": "shop"},
+		"backends": []interface{}{map[string]interface{}{
+			"name": "users", "baseUrl": "http://localhost:4001/api",
+			"endpoints": []interface{}{
+				map[string]interface{}{"name": "get", "method": "GET", "path": "/users/:id", "exposeAs": "/api/users/:id"},
+				map[string]interface{}{"name": "orders", "method": "GET", "path": "/users/{userId}/orders", "exposeAs": "/api/users/{userId}/orders"},
+			},
+		}},
+	}
+	first, err := openAPIJSON(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := openAPIJSON(config)
+	if first != second {
+		t.Error("openAPIJSON is not deterministic")
+	}
+	for _, want := range []string{`"/api/users/{id}"`, `"/api/users/{userId}/orders"`, `"in": "path"`, `"name": "userId"`} {
+		if !strings.Contains(first, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(first, `/:id": {`) {
+		t.Error("Express-style :param left in OpenAPI paths")
+	}
+}

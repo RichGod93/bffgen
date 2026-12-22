@@ -138,6 +138,25 @@ jobs:
           PKG_MANAGER: ${{ matrix.pkg-manager }}
         run: test/e2e/run.sh "${{ matrix.lang }}" "$RUNNER_TEMP/e2e"
 
+      # The generated Dockerfile (bffgen add-infra --docker) builds, and the container becomes
+      # healthy in production mode
+      - name: Docker image of the generated project
+        if: startsWith(matrix.lang, 'nodejs-')
+        working-directory: ${{ runner.temp }}/e2e/app
+        run: |
+          "$RUNNER_TEMP/bffgen" add-infra --docker
+          docker build -t bffgen-e2e .
+          docker run -d --name bffgen-e2e -e NODE_ENV=production \
+            -e JWT_SECRET="$(openssl rand -hex 32)" bffgen-e2e
+          # The image's HEALTHCHECK runs every 30s
+          for i in $(seq 1 45); do
+            status="$(docker inspect -f '{{.State.Health.Status}}' bffgen-e2e)"
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            sleep 2
+          done
+          docker logs bffgen-e2e; exit 1
+
   # The npm packages (bffgen + six @bffgen/<os>-<arch> binary packages) install and run with
   # npm, pnpm and Yarn 4, checked against a local registry before anything is published
   npm-package:

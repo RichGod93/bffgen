@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.12.0] - 2026-12-22
+
+Generated Node.js projects move to Express 5 and current majors of their dependencies, serve API docs
+from a static OpenAPI document, and have no known vulnerabilities (`npm audit`: 0 for Express and
+Fastify). Run `bffgen generate` again after upgrading.
+
+### Changed
+- **Express 5** (5.3.0) with express-rate-limit 8, helmet 9. Errors thrown or rejected in async route
+  handlers now reach the error handler.
+- **Fastify plugins**: @fastify/cors 11, @fastify/helmet 13, @fastify/rate-limit 11, @fastify/env 7,
+  fastify-plugin 6, pino 10, pino-pretty 13. @fastify/cookie stays on 10 (11 loads `cookie` with a
+  dynamic `import()`, which Jest cannot run without `--experimental-vm-modules`).
+- **Both**: dotenv 18 (its startup banner is turned off), ESLint 10, globals 17, nock 15, redis 6.
+  Every version is still pinned exactly.
+- Generated projects need **Node.js 22.20+ or 24+** (`engines`), as nock 15 and ESLint 10 require.
+- **API docs**: `bffgen generate` writes `docs/openapi.json` (the same document as `bffgen generate-docs`,
+  with OpenAPI `{param}` paths and declared path parameters) and the app serves it with Swagger UI at
+  `/api-docs`, the document at `/api-docs/json`. swagger-jsdoc and the JSDoc scanning are gone (they
+  brought the only `npm audit` findings, 3 moderate). The docs are off when `NODE_ENV` is `production`
+  or `test`; `API_DOCS=true|false` overrides. `src/config/swagger-config.js` is no longer generated.
+- **Express**: `src/index.js` uses `src/middleware/errorHandler.js` for 404s and errors. 4xx errors (e.g.
+  invalid JSON, 400) keep their status; 5xx errors are logged, and outside development answered without
+  details. A request-log line per request unless `LOG_LEVEL` is `warn`, `error` or `silent`. The
+  security headers helmet already sets are no longer set a second time.
+- **Fastify**: the rate limiter no longer exempts 127.0.0.1 (which exempted every request behind a local
+  proxy) and no longer requires the `ioredis` package, which was not a dependency, when `REDIS_URL` is set.
+- `add-route` and `add-template` give new backends the generator's defaults (timeout 10 s, 2 retries)
+  instead of 30 s and 3 retries.
+
+### Fixed
+- JWT verification (Express and Fastify) no longer tries to parse the HS256 secret as a public key on
+  every request: the secret is turned into a key once (`crypto.createSecretKey`). This took about 6% of
+  CPU time under load. `src/middleware/auth.js` is runtime v2: `bffgen generate` replaces an older copy
+  and keeps it as `src/middleware/auth.js.bak`; if you had edited it, carry your changes over.
+- **Express in Docker crashed at startup** (since 3.11.0, which runs the image as the non-root `node`
+  user): the Winston logger in `src/utils/logger.js` always created `logs/` in the working directory. It
+  now logs to stdout only (JSON, or readable colour lines when `NODE_ENV=development`), honours
+  `LOG_LEVEL`, and writes `error.log`/`combined.log` only when `LOG_DIR` is set. Existing projects keep
+  their `logger.js`: copy the new one from a fresh `bffgen init`, or remove its two File transports.
+- The template registry URL pointed at a `main` branch; the repository uses `master`.
+
+### Internal
+- CI builds the Docker image of each generated Node.js project and waits for its health check (this
+  found the logger crash above).
+- The release smoke test waits until all seven npm packages of the version are visible.
+
 ## [3.11.1] - 2026-12-22
 
 Maintenance release: dependency updates, and the first npm release published from CI with

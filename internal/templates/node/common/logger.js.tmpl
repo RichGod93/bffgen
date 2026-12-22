@@ -6,6 +6,7 @@
  */
 
 {{if eq .Framework "express"}}
+const path = require('path');
 const winston = require('winston');
 
 // Define log levels
@@ -28,65 +29,51 @@ const colors = {
 
 winston.addColors(colors);
 
-// Determine log level based on environment
-const level = () => {
-  const env = process.env.NODE_ENV || 'development';
-  const isDevelopment = env === 'development';
-  return isDevelopment ? 'debug' : 'info';
-};
+// LOG_LEVEL (error, warn, info, http, debug), else debug in development and info otherwise
+const level = process.env.LOG_LEVEL && levels[process.env.LOG_LEVEL] !== undefined
+  ? process.env.LOG_LEVEL
+  : (process.env.NODE_ENV === 'development' ? 'debug' : 'info');
 
-// Define log format
-const format = winston.format.combine(
-  winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss:ms' }),
+// JSON lines, for log collectors
+const jsonFormat = winston.format.combine(
+  winston.format.timestamp(),
   winston.format.errors({ stack: true }),
   winston.format.splat(),
   winston.format.json()
 );
 
-// Define transports
+// Readable, coloured lines for development
+const devFormat = winston.format.combine(
+  winston.format.timestamp({ format: 'HH:mm:ss.SSS' }),
+  winston.format.errors({ stack: true }),
+  winston.format.splat(),
+  winston.format.colorize({ all: true }),
+  winston.format.printf(({ timestamp, level, message, ...meta }) => {
+    const metaStr = Object.keys(meta).length ? ' ' + JSON.stringify(meta) : '';
+    return `${timestamp} [${level}]: ${message}${metaStr}`;
+  })
+);
+
+// Logs go to stdout, where Docker and other platforms collect them. Set LOG_DIR to also write
+// error.log and combined.log files there.
 const transports = [
-  // Console transport
   new winston.transports.Console({
-    format: winston.format.combine(
-      winston.format.colorize({ all: true }),
-      winston.format.printf(
-        (info) => {
-          const { timestamp, level, message, ...meta } = info;
-          const metaStr = Object.keys(meta).length ? JSON.stringify(meta, null, 2) : '';
-          return `${timestamp} [${level}]: ${message} ${metaStr}`;
-        }
-      )
-    )
-  }),
-  // File transport for errors
-  new winston.transports.File({
-    filename: 'logs/error.log',
-    level: 'error',
-    format
-  }),
-  // File transport for all logs
-  new winston.transports.File({
-    filename: 'logs/combined.log',
-    format
+    format: process.env.NODE_ENV === 'development' ? devFormat : jsonFormat
   })
 ];
+if (process.env.LOG_DIR) {
+  transports.push(
+    new winston.transports.File({ filename: path.join(process.env.LOG_DIR, 'error.log'), level: 'error', format: jsonFormat }),
+    new winston.transports.File({ filename: path.join(process.env.LOG_DIR, 'combined.log'), format: jsonFormat })
+  );
+}
 
-// Create logger instance
 const logger = winston.createLogger({
-  level: level(),
+  level,
   levels,
-  format,
   transports,
   exitOnError: false
 });
-
-// Create logs directory if it doesn't exist
-const fs = require('fs');
-const path = require('path');
-const logDir = path.join(process.cwd(), 'logs');
-if (!fs.existsSync(logDir)) {
-  fs.mkdirSync(logDir, { recursive: true });
-}
 
 module.exports = logger;
 {{else}}

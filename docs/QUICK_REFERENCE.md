@@ -280,7 +280,7 @@ http://localhost:8080/api-docs
 ### OpenAPI Spec
 
 ```
-http://localhost:8080/api-docs.json
+http://localhost:8080/api-docs/json
 ```
 
 ### Health Checks
@@ -336,7 +336,7 @@ Add test files in `tests/unit/` or `tests/integration/`
 ### Middleware
 
 - Order matters: logger → auth → validation → routes
-- Use `asyncHandler` to catch async errors (Express)
+- Express 5 sends errors thrown or rejected in async handlers to the error handler itself
 - Use Fastify hooks for async operations
 
 ### Testing

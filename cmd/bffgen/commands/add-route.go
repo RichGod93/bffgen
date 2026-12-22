@@ -234,8 +234,8 @@ func addRouteNodeJS() error {
 		targetBackend = map[string]interface{}{
 			"name":    serviceName,
 			"baseUrl": baseURL,
-			"timeout": 30000,
-			"retries": 3,
+			"timeout": defaultBackendTimeoutMs,
+			"retries": defaultBackendRetries,
 			"healthCheck": map[string]interface{}{
 				"enabled":  true,
 				"path":     "/health",

@@ -203,6 +203,22 @@ jobs:
         with:
           node-version: 24
 
+      # The registry shows new versions a few minutes apart, and pnpm/Yarn resolve every platform
+      # package (optionalDependencies), so wait until all seven packages are visible
+      - name: Wait until all npm packages of <version> are visible
+        shell: bash
+        run: |
+          pkgs="bffgen @bffgen/darwin-arm64 @bffgen/darwin-x64 @bffgen/linux-arm64 @bffgen/linux-x64 @bffgen/win32-arm64 @bffgen/win32-x64"
+          for attempt in $(seq 1 40); do
+            missing=""
+            for p in $pkgs; do
+              [ "$(npm view "$p@$VERSION" version 2>/dev/null)" = "$VERSION" ] || missing="$missing $p"
+            done
+            [ -z "$missing" ] && { echo "all packages visible"; exit 0; }
+            echo "attempt $attempt: not visible yet:$missing"; sleep 15
+          done
+          exit 1
+
       - name: npx bffgen@<version> --version
         shell: bash
         run: |

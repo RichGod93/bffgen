@@ -28,7 +28,7 @@ type RegistryEntry struct {
 }
 
 // DefaultRegistryURL is the URL to the official registry
-const DefaultRegistryURL = "https://raw.githubusercontent.com/RichGod93/bffgen/main/templates/registry.json"
+const DefaultRegistryURL = "https://raw.githubusercontent.com/RichGod93/bffgen/master/templates/registry.json"
 
 // LoadRegistry loads the registry from local cache or initializes a new one
 func LoadRegistry(templatesDir string) (*Registry, error) {
