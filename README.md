@@ -159,7 +159,7 @@ uvicorn main:app --reload
 - **Controllers & Services** - Auto-generated with separation of concerns
 - **Configurable Middleware** - Choose validation, logging, request ID tracking
 - **Test Infrastructure** - Jest setup with sample tests and 70% coverage goals
-- **API Documentation** - Swagger UI at `/api-docs` with OpenAPI 3.0 spec
+- **API Documentation** - Swagger UI at `/api-docs` for `docs/openapi.json`, the OpenAPI 3.0 document `bffgen generate` writes from the config (off in production unless `API_DOCS=true`)
 - **Structured Logging** - Winston (Express) or Pino (Fastify) with file rotation
 - **Resilient Routes** - Generated routes (Express, Fastify and FastAPI) forward path params and query strings, with per-backend timeouts, retries for idempotent requests, a circuit breaker, and 502/503/504 on backend failure ([Node.js](docs/NODEJS_ROUTES.md), [Python](docs/PYTHON_SUPPORT.md#what-generated-routes-do))
 - **Aggregation Routes** - `"aggregates"` in the config combine several backends in one `GET` endpoint, called in parallel; an optional backend that fails leaves its data `null` (partial response) instead of failing the request (Express, Fastify and FastAPI; [details](docs/NODEJS_ROUTES.md#aggregates))
@@ -213,7 +213,7 @@ to skip) and writes its commands into the package.json scripts, README, Dockerfi
 
 pnpm and Yarn projects pin the release in package.json `"packageManager"` (read by corepack:
 `corepack enable` on Node.js 22/24). Dependency versions are exact, so a given bffgen release always
-scaffolds the same dependency set. Generated projects need Node.js 22 or later.
+scaffolds the same dependency set. Generated projects need Node.js 22.20 or later (or 24+).
 
 ### Go Install
 
@@ -516,7 +516,7 @@ my-node-bff/
 │   ├── services/           # 🆕 Auto-generated HTTP clients
 │   ├── middleware/         # 🆕 Configurable middleware
 │   ├── routes/             # Generated route files
-│   ├── config/             # 🆕 Swagger configuration
+│   ├── config/             # 🆕 API docs (Swagger UI) setup
 │   └── utils/              # 🆕 Logger utility
 ├── tests/                  # 🆕 Jest test infrastructure
 │   ├── unit/               # Unit tests
@@ -704,7 +704,7 @@ bffgen init my-bff \
 - Main server (`src/index.js`)
 - HTTP client (`src/services/httpClient.js`)
 - Logger utility (`src/utils/logger.js`)
-- Swagger config (`src/config/swagger-*.js`)
+- API docs setup (`src/config/swagger-setup.js`), serving `docs/openapi.json`
 - Jest config (`jest.config.js`, `tests/setup.js`)
 - Sample test (`tests/integration/health.test.js`)
 

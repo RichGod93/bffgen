@@ -1,6 +1,6 @@
 /**
  * JWT authentication for generated routes, aggregates and src/index.js
- * Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as auth.js.bak.
  *
  * authenticate works as Express middleware (req, res, next) and as a Fastify onRequest /
@@ -54,7 +54,9 @@ function resolveSecret() {
   return secret;
 }
 
-const secret = resolveSecret();
+// A KeyObject made once: given a string, jsonwebtoken would first try to parse it as a public
+// key and catch the failure on every request
+const secret = crypto.createSecretKey(Buffer.from(resolveSecret(), 'utf8'));
 
 /**
  * The bearer token in a request, or undefined

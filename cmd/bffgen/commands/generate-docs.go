@@ -55,28 +55,15 @@ func generateDocs() error {
 		return fmt.Errorf("failed to parse config: %w", err)
 	}
 
-	// Extract project info
-	projectInfo, _ := config["project"].(map[string]interface{})
-	projectName, _ := projectInfo["name"].(string)
-	if projectName == "" {
-		projectName = "BFF API"
-	}
-
-	// Extract backends
-	backends, ok := config["backends"].([]interface{})
-	if !ok || len(backends) == 0 {
+	if backends, _ := config["backends"].([]interface{}); len(backends) == 0 {
 		fmt.Println("⚠️  No backends configured in bffgen.config.json")
 		return nil
 	}
-
-	// Generate OpenAPI spec
-	openAPISpec := generateOpenAPISpec(projectName, backends)
-	aggregates, err := parseAggregates(config, false)
+	openAPISpec, err := buildOpenAPIDocument(config)
 	if err != nil {
 		// generate rejects this config; leave the aggregates out rather than document them wrongly
 		fmt.Printf("⚠️  Aggregates not documented: %v\n", err)
 	}
-	addAggregateDocs(openAPISpec, aggregates)
 
 	// Create docs directory if it doesn't exist
 	docsDir := filepath.Dir(outputPath)
@@ -112,6 +99,62 @@ func generateDocs() error {
 	fmt.Println("   3. Use it for API client generation")
 
 	return nil
+}
+
+// buildOpenAPIDocument builds the OpenAPI document for a bffgen.config.json: one operation per
+// endpoint and aggregate. With an invalid "aggregates" section it returns the document without
+// aggregates, and the error.
+func buildOpenAPIDocument(config map[string]interface{}) (map[string]interface{}, error) {
+	projectInfo, _ := config["project"].(map[string]interface{})
+	projectName, _ := projectInfo["name"].(string)
+	if projectName == "" {
+		projectName = "BFF API"
+	}
+	backends, _ := config["backends"].([]interface{})
+	spec := generateOpenAPISpec(projectName, backends)
+	aggregates, err := parseAggregates(config, false)
+	addAggregateDocs(spec, aggregates)
+	openAPIPathParams(spec)
+	return spec, err
+}
+
+// openAPIPathParams rewrites route paths (/users/:id, also /users/{id} in the config) to OpenAPI
+// templates (/users/{id}) and declares each path parameter, as OpenAPI requires.
+func openAPIPathParams(spec map[string]interface{}) {
+	paths := spec["paths"].(map[string]interface{})
+	out := make(map[string]interface{}, len(paths))
+	for path, item := range paths {
+		route := normalizeRouteParams(path)
+		names := routeParams(route)
+		if len(names) == 0 {
+			out[path] = item
+			continue
+		}
+		pathItem := item.(map[string]interface{})
+		params := make([]map[string]interface{}, 0, len(names))
+		for _, name := range names {
+			params = append(params, map[string]interface{}{
+				"name": name, "in": "path", "required": true, "schema": map[string]interface{}{"type": "string"},
+			})
+		}
+		pathItem["parameters"] = params
+		out[colonParam.ReplaceAllString(route, "{$1}")] = pathItem
+	}
+	spec["paths"] = out
+}
+
+// openAPIJSON is buildOpenAPIDocument as indented JSON with a final newline (keys sorted, so
+// the same config always gives the same bytes)
+func openAPIJSON(config map[string]interface{}) (string, error) {
+	spec, err := buildOpenAPIDocument(config)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(data) + "\n", nil
 }
 
 func generateOpenAPISpec(projectName string, backends []interface{}) map[string]interface{} {

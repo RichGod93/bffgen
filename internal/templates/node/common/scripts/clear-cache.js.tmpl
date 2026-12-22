@@ -8,7 +8,7 @@
  * Usage: npm run cache:clear (pnpm cache:clear, yarn cache:clear)
  */
 
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
 async function clearCache() {
   const redisUrl = process.env.REDIS_URL;

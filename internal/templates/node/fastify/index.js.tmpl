@@ -1,5 +1,5 @@
 // Generated Fastify BFF server for {{.ProjectName}}
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const { randomUUID } = require('crypto');
 const Fastify = require('fastify');
 // Requiring auth.js checks JWT_SECRET: in production the server won't start without a real one
@@ -59,13 +59,13 @@ async function buildApp() {
     }
   });
 
-  // Rate limiting
+  // Rate limiting, per client IP, in memory (one process). For several instances, give
+  // @fastify/rate-limit a shared store, e.g. `redis: new (require('ioredis'))(process.env.REDIS_URL)`
+  // after adding ioredis to the dependencies.
   await fastify.register(require('@fastify/rate-limit'), {
     max: parseInt(process.env.RATE_LIMIT) || 100,
     timeWindow: '15 minutes',
-    cache: 10000,
-    allowList: ['127.0.0.1'],
-    redis: process.env.REDIS_URL ? require('ioredis').createClient(process.env.REDIS_URL) : undefined
+    cache: 10000
   });
 
   // Cookie support (COOKIE_SECRET is only needed for signed cookies)
@@ -73,6 +73,11 @@ async function buildApp() {
     secret: process.env.COOKIE_SECRET || undefined,
     parseOptions: {}
   });
+{{- if .APIDocs}}
+
+  // API docs: Swagger UI at /api-docs for docs/openapi.json (off in production and tests; API_DOCS overrides)
+  await require('./config/swagger-setup').setupSwagger(fastify);
+{{- end}}
 
   // JWT authentication (src/middleware/auth.js): request.user is the verified token payload.
   // Routes use it as onRequest: [authenticate]; fastify.authenticate is kept for your own routes.

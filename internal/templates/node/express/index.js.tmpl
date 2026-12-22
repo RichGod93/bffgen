@@ -1,14 +1,18 @@
 // Generated Express.js BFF server for {{.ProjectName}}
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const { randomUUID } = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const cookieParser = require('cookie-parser');
 const { body, validationResult } = require('express-validator');
 // Requiring auth.js checks JWT_SECRET: in production the server won't start without a real one
 const { authenticate, signToken, demoLoginEnabled } = require('./middleware/auth');
+const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+{{- if .APIDocs}}
+const { setupSwagger } = require('./config/swagger-setup');
+{{- end}}
 
 const app = express();
 const PORT = process.env.PORT || 8080;
@@ -62,21 +66,19 @@ app.use(cors({
   exposedHeaders: ['X-CSRF-Token'],
 }));
 
-// Request logging middleware
-app.use((req, res, next) => {
-  const start = Date.now();
-  res.on('finish', () => {
-    const duration = Date.now() - start;
-    console.log(`${req.method} ${req.path} - ${res.statusCode} - ${duration}ms`);
+// Request logging: one line per request, unless LOG_LEVEL is warn, error or silent
+if (!['warn', 'error', 'silent'].includes(process.env.LOG_LEVEL)) {
+  app.use((req, res, next) => {
+    const start = Date.now();
+    res.on('finish', () => {
+      console.log(`${req.method} ${req.path} - ${res.statusCode} - ${Date.now() - start}ms`);
+    });
+    next();
   });
-  next();
-});
+}
 
-// Security headers middleware
+// helmet sets the other security headers; Permissions-Policy is not one of them
 app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
   next();
 });
@@ -97,6 +99,11 @@ app.get('/ready', (req, res) => {
   res.json({ status: 'ready', timestamp: new Date().toISOString() });
 });
 
+{{- if .APIDocs}}
+// API docs: Swagger UI at /api-docs for docs/openapi.json (off in production and tests; API_DOCS overrides)
+setupSwagger(app);
+
+{{- end}}
 // Auth endpoints. src/middleware/auth.js does all token handling (see the comment at its top).
 // The demo login signs a token for any credentials, so it is not served when
 // NODE_ENV=production unless AUTH_DEMO_LOGIN=true. Replace it with your identity provider.
@@ -163,27 +170,9 @@ app.get('/api/auth/profile', authenticate, (req, res) => {
 {{.BackendRoutes}}
 // bffgen:end:routes
 
-// 404 handler - must be after all routes
-app.use((req, res) => {
-  res.status(404).json({ 
-    error: 'Route not found',
-    path: req.path,
-    method: req.method
-  });
-});
-
-// Error handling middleware - must be last
-app.use((err, req, res, next) => {
-  console.error('Error:', err);
-  
-  // Don't leak error details in production
-  const isDevelopment = process.env.NODE_ENV !== 'production';
-  
-  res.status(err.status || 500).json({
-    error: isDevelopment ? err.message : 'Internal server error',
-    ...(isDevelopment && { stack: err.stack })
-  });
-});
+// 404 and error handlers (src/middleware/errorHandler.js) - must be after all routes
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 // Start server only when run directly (not when imported by tests)
 if (require.main === module) {

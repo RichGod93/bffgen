@@ -42,7 +42,8 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 		BackendsJSON:       templates.GenerateBackendsJSON(services),
 		BackendServices:    services,
 		PM:                 opts.nodePM(),
-		NodeEngines:        nodeSetting("node_version", ">=22"),
+		NodeEngines:        nodeSetting("node_version", "^22.20.0 || >=24"),
+		APIDocs:            !opts.SkipDocs,
 	}
 
 	versions, err := templates.LoadVersions(data.Runtime)
@@ -187,7 +188,8 @@ func createNodeFastifyMainFileWithOptions(projectName string, backendServs []typ
 		BackendsJSON:       templates.GenerateBackendsJSON(services),
 		BackendServices:    services,
 		PM:                 opts.nodePM(),
-		NodeEngines:        nodeSetting("node_version", ">=22"),
+		NodeEngines:        nodeSetting("node_version", "^22.20.0 || >=24"),
+		APIDocs:            !opts.SkipDocs,
 	}
 
 	versions, err := templates.LoadVersions(data.Runtime)
@@ -539,35 +541,20 @@ func createTestFiles(projectName string, langType scaffolding.LanguageType, fram
 	return os.WriteFile(filepath.Join(integrationDir, "health.test.js"), []byte(routeTestContent), utils.ProjectFilePerm)
 }
 
-// createSwaggerFiles creates Swagger configuration files
+// createSwaggerFiles creates src/config/swagger-setup.js, which serves docs/openapi.json
+// (written by bffgen generate) at /api-docs
 func createSwaggerFiles(projectName string, langType scaffolding.LanguageType, framework string, projectDisplayName string) error {
 	loader := templates.NewTemplateLoader(langType)
-
-	data := &templates.TemplateData{
-		ProjectName: projectDisplayName,
-	}
-
-	// Create swagger-config.js
-	swaggerConfigContent, err := loader.RenderTemplate(framework, "swagger-config.js.tmpl", data)
-	if err != nil {
-		return fmt.Errorf("failed to render swagger config: %w", err)
-	}
+	data := &templates.TemplateData{ProjectName: projectDisplayName}
 
 	configDir := filepath.Join(projectName, "src", "config")
 	if err := os.MkdirAll(configDir, utils.ProjectDirPerm); err != nil {
 		return err
 	}
-
-	if err := os.WriteFile(filepath.Join(configDir, "swagger-config.js"), []byte(swaggerConfigContent), utils.ProjectFilePerm); err != nil {
-		return err
-	}
-
-	// Create swagger-setup.js
 	swaggerSetupContent, err := loader.RenderTemplate(framework, "swagger-setup.js.tmpl", data)
 	if err != nil {
 		return fmt.Errorf("failed to render swagger setup: %w", err)
 	}
-
 	return os.WriteFile(filepath.Join(configDir, "swagger-setup.js"), []byte(swaggerSetupContent), utils.ProjectFilePerm)
 }
 

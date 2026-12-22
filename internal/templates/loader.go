@@ -34,6 +34,9 @@ type TemplateData struct {
 	// Node.js package manager and "engines" range of the generated project
 	PM          pkgmanager.Manager
 	NodeEngines string
+
+	// APIDocs: serve docs/openapi.json at /api-docs (not with --skip-docs)
+	APIDocs bool
 }
 
 // BackendServiceData represents a backend service for templates
@@ -125,7 +128,7 @@ func (tl *TemplateLoader) LoadTemplate(framework, filename string) (string, erro
 		"service-base.js.tmpl", "service-template.js.tmpl",
 		"jest.config.js.tmpl", "setup-tests.js.tmpl", "eslint.config.js.tmpl",
 		"test-fixtures.js.tmpl", "test-integration.template.js.tmpl",
-		"swagger-config.js.tmpl", "logger.js.tmpl",
+		"logger.js.tmpl",
 		// New aggregation utilities
 		"aggregator.js.tmpl", "cache-manager.js.tmpl", "circuit-breaker.js.tmpl",
 		"response-transformer.js.tmpl", "request-batcher.js.tmpl", "field-selector.js.tmpl",

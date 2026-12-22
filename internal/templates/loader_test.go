@@ -168,7 +168,7 @@ func TestRenderTemplate(t *testing.T) {
 				Versions:    mustLoadVersions("nodejs-express"),
 			},
 			wantErr:  false,
-			contains: []string{"my-bff", `"express": "4.`, "node --watch", `"validate": "npm run lint && npm run format:check && npm test"`},
+			contains: []string{"my-bff", `"express": "5.`, "node --watch", `"validate": "npm run lint && npm run format:check && npm test"`},
 		},
 	}
 
@@ -419,14 +419,14 @@ func TestMiddlewareTemplates(t *testing.T) {
 			langType:  scaffolding.LanguageNodeExpress,
 			framework: "express",
 			filename:  "auth.js.tmpl",
-			contains:  []string{"authenticate", "algorithms: [ALGORITHM]", "Bearer", "req.user", "bffgen:runtime 1"},
+			contains:  []string{"authenticate", "algorithms: [ALGORITHM]", "Bearer", "req.user", "bffgen:runtime 2", "createSecretKey"},
 		},
 		{
 			name:      "Express error middleware",
 			langType:  scaffolding.LanguageNodeExpress,
 			framework: "express",
 			filename:  "middleware-error.js.tmpl",
-			contains:  []string{"errorHandler", "notFoundHandler", "asyncHandler"},
+			contains:  []string{"errorHandler", "notFoundHandler", "Route not found", "headersSent"},
 		},
 		{
 			name:      "Fastify auth hook (common)",
@@ -550,7 +550,7 @@ func TestTemplateRendering(t *testing.T) {
 				ProjectName: "my-project",
 				Versions:    mustLoadVersions("nodejs-express"),
 			},
-			wantContains: []string{`"name": "my-project"`, `"express": "4.`},
+			wantContains: []string{`"name": "my-project"`, `"express": "5.`},
 			wantErr:      false,
 		},
 	}
