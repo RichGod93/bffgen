@@ -1,38 +1,56 @@
+version: "2"
 linters:
   enable:
-    - errcheck
     - bodyclose
-    - govet
     - misspell
-  disable-all: false
-
-linters-settings:
-  errcheck:
-    exclude-functions:
-      - (viper.BindPFlag)
-      - (os.Chdir)
-      - (os.WriteFile)
-      - (os.Setenv)
-      - (os.MkdirAll)
-      - (json.Unmarshal)
-
-run:
-  timeout: 5m
-  skip-dirs:
-    - vendor
-    - node_modules
-    - dist
-    - test-project
-    - templates
-    - examples
-
+  settings:
+    # Same checks as golangci-lint v1 (staticcheck + gosimple); v2's quickfix (QF) and style (ST)
+    # checks are not enabled yet
+    staticcheck:
+      checks: ["SA*", "S1*"]
+    errcheck:
+      exclude-functions:
+        - (viper.BindPFlag)
+        - (os.Chdir)
+        - (os.WriteFile)
+        - (os.Setenv)
+        - (os.MkdirAll)
+        - (json.Unmarshal)
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - errcheck
+          - gosec
+        path: _test\.go
+      - linters:
+          - errcheck
+        text: Error return value of `(viper\.BindPFlag|pt\.bar\.(Add|Set|Finish))` is not checked
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      - vendor
+      - node_modules
+      - dist
+      - test-project
+      - templates
 issues:
   max-same-issues: 0
-  exclude-rules:
-    - path: "_test\\.go"
-      linters:
-        - errcheck
-        - gosec
-    - text: "Error return value of `(viper\\.BindPFlag|pt\\.bar\\.(Add|Set|Finish))` is not checked"
-      linters:
-        - errcheck
+formatters:
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      - vendor
+      - node_modules
+      - dist
+      - test-project
+      - templates

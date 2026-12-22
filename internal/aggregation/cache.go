@@ -133,8 +133,8 @@ func (cm *CacheManager) Clear(ctx context.Context) error {
 	if cm.useRedis {
 		// Get all keys with prefix
 		iter := cm.redisClient.Scan(ctx, 0, cm.prefix+"*", 0).Iterator()
-		for iter.Next(ctx) {
-			cm.redisClient.Del(ctx, iter.Val())
+		for key := range iter.Vals(ctx) {
+			cm.redisClient.Del(ctx, key)
 		}
 		if err := iter.Err(); err != nil {
 			return err
