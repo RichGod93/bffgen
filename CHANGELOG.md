@@ -39,10 +39,16 @@ Fastify). Run `bffgen generate` again after upgrading.
   every request: the secret is turned into a key once (`crypto.createSecretKey`). This took about 6% of
   CPU time under load. `src/middleware/auth.js` is runtime v2: `bffgen generate` replaces an older copy
   and keeps it as `src/middleware/auth.js.bak`; if you had edited it, carry your changes over.
+- **Express in Docker crashed at startup** (since 3.11.0, which runs the image as the non-root `node`
+  user): the Winston logger in `src/utils/logger.js` always created `logs/` in the working directory. It
+  now logs to stdout only (JSON, or readable colour lines when `NODE_ENV=development`), honours
+  `LOG_LEVEL`, and writes `error.log`/`combined.log` only when `LOG_DIR` is set. Existing projects keep
+  their `logger.js`: copy the new one from a fresh `bffgen init`, or remove its two File transports.
 - The template registry URL pointed at a `main` branch; the repository uses `master`.
 
 ### Internal
-- CI builds the Docker image of each generated Node.js project and waits for its health check.
+- CI builds the Docker image of each generated Node.js project and waits for its health check (this
+  found the logger crash above).
 - The release smoke test waits until all seven npm packages of the version are visible.
 
 ## [3.11.1] - 2026-12-22
