@@ -54,6 +54,12 @@ func isNodeLanguage(lang scaffolding.LanguageType) bool {
 	return lang == scaffolding.LanguageNodeExpress || lang == scaffolding.LanguageNodeFastify
 }
 
+// firstInstallEnv is the environment for the first install of a new project:
+//   - corepack would otherwise stop to ask before downloading the pinned pnpm/Yarn release;
+//   - Yarn makes installs immutable when CI is set, which forbids creating the lockfile that a
+//     brand-new project does not have yet.
+var firstInstallEnv = []string{"COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "YARN_ENABLE_IMMUTABLE_INSTALLS=false"}
+
 // nodePM returns the project's Node.js package manager, npm if none was chosen.
 func (o ProjectOptions) nodePM() pkgmanager.Manager {
 	if o.NodePM.Name == "" {

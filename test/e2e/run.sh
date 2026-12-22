@@ -53,7 +53,8 @@ case "$pm" in
         audit=(npm audit --omit=dev --audit-level=high) ;;
   pnpm) install=(pnpm install); run=(pnpm run); exec_=(pnpm exec); lockfile=pnpm-lock.yaml
         audit=(pnpm audit --prod --audit-level high) ;;
-  yarn) install=("${yarn[@]}" install); run=("${yarn[@]}" run); exec_=("${yarn[@]}" run); lockfile=yarn.lock
+  # a new project has no yarn.lock yet; Yarn makes installs immutable in CI, which forbids creating it
+  yarn) install=(env YARN_ENABLE_IMMUTABLE_INSTALLS=false "${yarn[@]}" install); run=("${yarn[@]}" run); exec_=("${yarn[@]}" run); lockfile=yarn.lock
         audit=("${yarn[@]}" npm audit --environment production --severity high) ;;
   *) echo "unknown PKG_MANAGER $pm"; exit 2 ;;
 esac

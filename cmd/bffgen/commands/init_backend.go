@@ -796,8 +796,7 @@ func installDependencies(projectName string, pm pkgmanager.Manager, skip bool) {
 	cmd.Dir = projectName
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	// corepack would otherwise stop to ask before downloading the pinned pnpm/Yarn release
-	cmd.Env = append(os.Environ(), "COREPACK_ENABLE_DOWNLOAD_PROMPT=0")
+	cmd.Env = append(os.Environ(), firstInstallEnv...)
 	if err := cmd.Run(); err != nil {
 		fmt.Printf("⚠️  %s failed: %v\n", pm.Install(), err)
 		fmt.Printf("💡 You can run it manually: cd %s && %s\n", projectName, pm.Install())

@@ -19,7 +19,8 @@ three. See [Package managers](README.md#package-managers).
   `pnpm-workspace.yaml`, whose `allowBuilds` denies the two dependency build scripts they don't need.
   `generate`, `doctor` and `test` print commands for the package manager a project uses
   (`"packageManager"`, else its lockfile).
-- `init --skip-install`. Without it, `init` installs the dependencies, asking first in a terminal.
+- `init --skip-install`. Without it, `init` installs the dependencies, asking first in a terminal
+  (also under `CI=true`, where Yarn would otherwise refuse to create the new project's `yarn.lock`).
 - Request IDs (Express, Fastify, FastAPI): a well-formed `X-Request-ID` (letters, digits, `_.:-`, up to
   128) is kept, anything else is replaced by a UUID. The ID is returned in the response and forwarded to
   backends. Express previously never set one, so aggregate sources got none.
