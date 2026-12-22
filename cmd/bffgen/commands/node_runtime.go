@@ -32,7 +32,7 @@ type runtimeFile struct {
 
 // nodeRuntimeFiles are written by init and kept current by generate
 var nodeRuntimeFiles = []runtimeFile{
-	{template: "upstream.js.tmpl", version: 2, path: filepath.Join("src", "utils", "upstream.js")},
+	{template: "upstream.js.tmpl", version: 3, path: filepath.Join("src", "utils", "upstream.js")},
 	{template: "service-base.js.tmpl", version: 1, path: filepath.Join("src", "services", "httpClient.js")},
 	{template: "circuit-breaker.js.tmpl", version: 1, path: filepath.Join("src", "utils", "circuit-breaker.js")},
 	{template: "authorize.js.tmpl", version: 1, path: filepath.Join("src", "middleware", "authorize.js"), userIfUnmarked: true},
@@ -42,7 +42,7 @@ var nodeRuntimeFiles = []runtimeFile{
 
 // pythonRuntimeFiles are written by init and kept current by generate (templates under python/common)
 var pythonRuntimeFiles = []runtimeFile{
-	{template: "upstream.py.tmpl", version: 2, path: filepath.Join("utils", "upstream.py")},
+	{template: "upstream.py.tmpl", version: 3, path: filepath.Join("utils", "upstream.py")},
 	{template: "http_client.py.tmpl", version: 1, path: filepath.Join("services", "http_client.py")},
 	{template: "circuit_breaker.py.tmpl", version: 1, path: filepath.Join("utils", "circuit_breaker.py")},
 	{template: "authorize.py.tmpl", version: 1, path: filepath.Join("utils", "authorize.py"), userIfUnmarked: true},

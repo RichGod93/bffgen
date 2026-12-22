@@ -1,53 +1,33 @@
-# Build stage
-FROM node:20-alpine AS builder
+# syntax=docker/dockerfile:1
+# Production image. Build after installing dependencies once, so {{.PM.Lockfile}} exists:
+#   docker build -t {{.ProjectName}} .
 
+# Dependencies stage: production dependencies only, exactly as locked in {{.PM.Lockfile}}
+FROM {{.NodeImage}} AS deps
 WORKDIR /build
-
-# Copy package files
-COPY package*.json ./
-
-# Install dependencies
-RUN npm ci --only=production && \
-    npm cache clean --force
-
-# Copy source code
-COPY . .
+{{- if .PM.CorepackEnable}}
+# {{.PM.Name}} {{if .PM.Version}}{{.PM.Version}} {{end}}comes from the "packageManager" field in package.json
+RUN corepack enable
+{{- end}}
+COPY package.json {{.PM.Lockfile}} {{if eq .PM.Name "yarn"}}.yarnrc.yml {{end}}{{if eq .PM.Name "pnpm"}}pnpm-workspace.yaml {{end}}./
+RUN {{.PM.ProductionInstall}}
 
 # Runtime stage
-FROM node:20-alpine
-
-# Install curl for health checks
-RUN apk add --no-cache curl
-
-# Create non-root user
-RUN addgroup -g 1000 app && \
-    adduser -D -u 1000 -G app app
-
-WORKDIR /app
-
-# Copy dependencies and source from builder
-COPY --from=builder /build/node_modules ./node_modules
-COPY --from=builder /build/package*.json ./
-COPY --from=builder /build/src ./src
-COPY --from=builder /build/bffgen.config.json* ./
-
-# Change ownership
-RUN chown -R app:app /app
-
-# Switch to non-root user
-USER app
-
-# Expose port
-EXPOSE {{.Port}}
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD curl -f http://localhost:{{.Port}}/healthz || exit 1
-
-# Set Node environment
+FROM {{.NodeImage}}
 ENV NODE_ENV=production
 ENV PORT={{.Port}}
+WORKDIR /app
 
-# Run the application
+# Run as the unprivileged "node" user that the official image provides
+COPY --chown=node:node --from=deps /build/node_modules ./node_modules
+COPY --chown=node:node package.json bffgen.config.json* ./
+COPY --chown=node:node src ./src
+USER node
+
+EXPOSE {{.Port}}
+
+# Node.js has fetch built in, so the image needs no curl
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:{{.Port}}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+
 CMD ["node", "src/index.js"]
-

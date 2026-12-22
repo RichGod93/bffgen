@@ -29,19 +29,22 @@ cd my-go-bff && go run main.go
 ### Node.js BFF (Express)
 
 ```bash
-# Create Express BFF
+# Create Express BFF (installs its dependencies; --skip-install to skip)
 bffgen init my-express-bff --lang nodejs-express
 cd my-express-bff
-npm install && npm run dev
+npm run dev
 ```
+
+With pnpm or Yarn: `pnpm dlx bffgen init …` / `yarn dlx bffgen init …`, or
+`--pkg-manager pnpm|yarn` (see [Package managers](#package-managers)).
 
 ### Node.js BFF (Fastify)
 
 ```bash
 # Create Fastify BFF
-bffgen init my-fastify-bff --lang nodejs-fastify
+bffgen init my-fastify-bff --lang nodejs-fastify --pkg-manager pnpm
 cd my-fastify-bff
-npm install && npm run dev
+pnpm dev
 ```
 
 ### Python BFF (FastAPI)
@@ -142,7 +145,7 @@ uvicorn main:app --reload
 - **Regeneration-Safe** - Re-run `generate` any time: files you edited are kept, the same config gives byte-identical output
 - **Config Validation** - `bffgen config validate` catches errors before generation
 - **Smart Tool Detection** - Auto-detects missing tools with install instructions
-- **Auto npm install** - Optionally runs dependency installation after init
+- **npm, pnpm or Yarn** - Node.js projects use the package manager you run bffgen with (or `--pkg-manager`), and bffgen installs their dependencies after init
 - **Dry Run and Check** - `generate --dry-run` lists changes without writing; `--check` fails CI when generated code is stale
 - **Progress Indicators** - Visual feedback during multi-step operations
 - **Runtime Override** - `--runtime` flag to override automatic detection
@@ -182,12 +185,35 @@ uvicorn main:app --reload
 # Install globally
 npm install -g bffgen
 
-# Or use npx (no installation needed)
+# Or run it without installing
 npx bffgen init my-project --lang nodejs-express
+pnpm dlx bffgen init my-project --lang nodejs-express
+yarn dlx bffgen init my-project --lang nodejs-express
 
 # Create FastAPI BFF
 npx bffgen init my-python-bff --lang python-fastapi
 ```
+
+The binary comes in a per-platform optional dependency (`@bffgen/<os>-<arch>`), so no install
+script runs; this works with npm, pnpm (which blocks dependency install scripts) and Yarn, including
+Plug'n'Play.
+
+### Package managers
+
+Node.js projects use the package manager that ran bffgen (`npx`, `pnpm dlx`, `yarn dlx`), else npm;
+`--pkg-manager npm|pnpm|yarn` chooses one. bffgen then installs the dependencies (`--skip-install`
+to skip) and writes its commands into the package.json scripts, README, Dockerfile and CI workflow.
+
+| | npm | pnpm | Yarn 4 |
+|---|---|---|---|
+| Lockfile | `package-lock.json` | `pnpm-lock.yaml` | `yarn.lock` |
+| CI install | `npm ci` | `pnpm install --frozen-lockfile` | `yarn install --immutable` |
+| Docker install | `npm ci --omit=dev` | `pnpm install --frozen-lockfile --prod` | `yarn workspaces focus --all --production` |
+| Extra files | | `pnpm-workspace.yaml` (`allowBuilds`) | `.yarnrc.yml` (`nodeLinker: node-modules`) |
+
+pnpm and Yarn projects pin the release in package.json `"packageManager"` (read by corepack:
+`corepack enable` on Node.js 22/24). Dependency versions are exact, so a given bffgen release always
+scaffolds the same dependency set. Generated projects need Node.js 22 or later.
 
 ### Go Install
 

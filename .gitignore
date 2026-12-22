@@ -181,3 +181,6 @@ internal/aggregation/README.md
 
 # graphify knowledge-graph output (local analysis)
 graphify-out/
+
+# MSc thesis/seminar documentation (private, local only)
+msc-docs/

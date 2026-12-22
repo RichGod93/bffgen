@@ -80,6 +80,8 @@ async function exec(args, options = {}) {
  * @param {string} options.framework - Framework (chi, echo, fiber, express, fastify)
  * @param {boolean} options.skipTests - Skip test generation
  * @param {boolean} options.skipDocs - Skip documentation generation
+ * @param {string} options.pkgManager - Package manager: npm, pnpm or yarn (Node.js); pip or poetry (Python)
+ * @param {boolean} options.skipInstall - Do not install dependencies after creating the project
  * @returns {Promise<string>}
  */
 async function init(options) {
@@ -99,6 +101,14 @@ async function init(options) {
 
   if (options.skipDocs) {
     args.push("--skip-docs");
+  }
+
+  if (options.pkgManager) {
+    args.push("--pkg-manager", options.pkgManager);
+  }
+
+  if (options.skipInstall) {
+    args.push("--skip-install");
   }
 
   return exec(args, { stdio: "inherit" });

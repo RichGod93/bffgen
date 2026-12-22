@@ -154,9 +154,10 @@ func showTestInstructions(language scaffolding.LanguageType) {
 
 	switch language {
 	case scaffolding.LanguageNodeExpress, scaffolding.LanguageNodeFastify:
-		fmt.Println("   1. Install dependencies: npm install --save-dev jest supertest @types/jest @types/supertest")
-		fmt.Println("   2. Run tests: npm test")
-		fmt.Println("   3. Watch mode: npm test -- --watch")
+		pm := projectPackageManager(".")
+		fmt.Printf("   1. Install dependencies: %s\n", pm.Install())
+		fmt.Printf("   2. Run tests: %s\n", pm.Run("test"))
+		fmt.Printf("   3. Watch mode: %s\n", pm.Run("test:watch"))
 	case scaffolding.LanguageGo:
 		fmt.Println("   1. Install testify: go get github.com/stretchr/testify")
 		fmt.Println("   2. Run tests: go test ./tests/...")

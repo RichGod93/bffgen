@@ -13,9 +13,12 @@ listing your backend services.
 ## Quick start
 
 ```bash
-# Node.js (Express or Fastify)
+# Node.js (Express or Fastify), with npm, pnpm or Yarn
 npx bffgen init my-bff --lang nodejs-express      # or --lang nodejs-fastify
-cd my-bff && npm install && npm run dev
+cd my-bff && npm run dev
+
+pnpm dlx bffgen init my-bff --lang nodejs-fastify  # a pnpm project: cd my-bff && pnpm dev
+yarn dlx bffgen init my-bff --lang nodejs-express  # a Yarn 4 project: cd my-bff && yarn dev
 
 # Python (FastAPI, Python 3.10+)
 npx bffgen init my-bff --lang python-fastapi
@@ -26,7 +29,15 @@ npx bffgen init my-bff --lang go --framework chi
 cd my-bff && go run main.go
 ```
 
-Or install it globally: `npm install -g bffgen`, then run `bffgen init …`.
+Or install it globally (`npm install -g bffgen`, `pnpm add -g bffgen`), then run `bffgen init …`.
+
+## Package managers
+
+A new Node.js project uses the package manager that ran bffgen (`pnpm dlx`, `yarn dlx`, `npx`), or
+the one given with `--pkg-manager npm|pnpm|yarn`. bffgen installs the dependencies after `init`
+(`--skip-install` to skip) and writes the scripts, README, Dockerfile and CI workflow for it.
+pnpm and Yarn projects pin the release in package.json `"packageManager"`, which corepack reads;
+Yarn projects are Yarn 4 with `nodeLinker: node-modules`. Dependencies are pinned to exact versions.
 
 ## Generating routes
 
@@ -87,7 +98,9 @@ See [Generated routes](https://github.com/RichGod93/bffgen/blob/master/docs/NODE
 - `/health` endpoint and graceful shutdown
 - Structured logging (Winston for Express, Pino for Fastify)
 - Swagger UI at `/api-docs`
-- ESLint 9 and Jest set up: a fresh project passes `npm run lint` and `npm test`
+- ESLint 9 and Jest set up: a fresh project passes `lint` and `test` with npm, pnpm and Yarn
+- Node.js 22 or later (`engines`); production Dockerfile on `node:24-alpine`, running as a non-root user
+- Request IDs: a well-formed `X-Request-ID` is kept (otherwise generated), returned and forwarded to backends
 - Dependencies with no known production vulnerabilities at release time (`npm audit --omit=dev`)
 - Aggregation routes from config: `"aggregates"` combine several backends in one `GET` endpoint,
   called in parallel, with partial responses when an optional backend fails
@@ -125,12 +138,14 @@ console.log(bffgen.getVersion());
 
 ## Installation details
 
-The package downloads the prebuilt `bffgen` binary for your platform from the matching
-[GitHub release](https://github.com/RichGod93/bffgen/releases) and verifies its SHA-256 checksum.
-Supported: macOS, Linux and Windows, each on x64 and arm64. Node.js 18+ is required.
+The `bffgen` binary for your platform comes in an optional dependency, `@bffgen/<os>-<arch>`
+(for example `@bffgen/linux-x64`), which npm, pnpm and Yarn install without running any install
+script. Supported: macOS, Linux and Windows, each on x64 and arm64.
 
-If the download fails (for example behind a proxy), download the binary from the release page, or
-install with Go: `go install github.com/RichGod93/bffgen/v3/cmd/bffgen@latest`.
+If that package is missing (for example after `--omit=optional` or `--no-optional`), the first run
+downloads the binary from the matching [GitHub release](https://github.com/RichGod93/bffgen/releases),
+checks its SHA-256 against the release's `checksums.txt`, and caches it. `BFFGEN_BINARY=/path/to/bffgen`
+uses a binary you provide. Or install with Go: `go install github.com/RichGod93/bffgen/v3/cmd/bffgen@latest`.
 
 ## Links
 

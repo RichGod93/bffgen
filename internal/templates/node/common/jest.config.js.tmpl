@@ -64,7 +64,8 @@ module.exports = {
   transform: {
     '^.+\\.js$': ['babel-jest', { plugins: ['@babel/plugin-transform-modules-commonjs'] }]
   },
-  transformIgnorePatterns: ['/node_modules/(?!cookie/)'],
+  // Ignore node_modules except cookie, also in pnpm's .pnpm/<name>@<version>/node_modules/<name>/ layout
+  transformIgnorePatterns: ['/node_modules/(?!(?:\\.pnpm/[^/]+/node_modules/)?cookie/)'],
 
   // Module name mapper (for aliases)
   moduleNameMapper: {

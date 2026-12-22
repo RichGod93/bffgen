@@ -126,7 +126,7 @@ func addCIInfrastructure(projectType string) error {
 	langType := getLangTypeFromProjectType(projectType)
 
 	// Use existing infrastructure generator
-	return generateCIWorkflow(".", langType, true)
+	return generateCIWorkflow(".", langType, true, projectPackageManager("."))
 }
 
 func addDockerInfrastructure(projectType string) error {
@@ -139,7 +139,7 @@ func addDockerInfrastructure(projectType string) error {
 	langType := getLangTypeFromProjectType(projectType)
 	framework := detectFrameworkFromProject(projectType)
 
-	return generateDockerfile(".", langType, framework, 8080)
+	return generateDockerfile(".", langType, framework, 8080, projectPackageManager("."))
 }
 
 func addHealthCheckInfrastructure(projectType string) error {

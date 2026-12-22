@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"github.com/RichGod93/bffgen/v3/internal/pkgmanager"
 	"path/filepath"
 	"strings"
 	"text/template"
@@ -29,6 +30,10 @@ type TemplateData struct {
 
 	// Dependency Versions - populated from manifest
 	Versions map[string]string // Key: package name, Value: version string
+
+	// Node.js package manager and "engines" range of the generated project
+	PM          pkgmanager.Manager
+	NodeEngines string
 }
 
 // BackendServiceData represents a backend service for templates

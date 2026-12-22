@@ -3,7 +3,9 @@ package commands
 import (
 	"fmt"
 	"os"
+	"strings"
 
+	"github.com/RichGod93/bffgen/v3/internal/pkgmanager"
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
 	"github.com/RichGod93/bffgen/v3/internal/templates"
 	"github.com/RichGod93/bffgen/v3/internal/types"
@@ -36,8 +38,10 @@ var initCmd = &cobra.Command{
 		noTUI, _ := cmd.Flags().GetBool("no-tui")
 		templateFlag, _ := cmd.Flags().GetString("template")
 
-		// Python-specific flags
 		pkgManager, _ := cmd.Flags().GetString("pkg-manager")
+		skipInstall, _ := cmd.Flags().GetBool("skip-install")
+
+		// Python-specific flags
 		asyncFlag, _ := cmd.Flags().GetBool("async")
 
 		// Infrastructure flags
@@ -104,8 +108,35 @@ var initCmd = &cobra.Command{
 			}
 		}
 
+		// --pkg-manager means npm/pnpm/yarn for Node.js and pip/poetry for Python. The language
+		// may still be asked later (--no-tui without --lang), so both are resolved here.
+		pythonPM, nodeFlag := pkgManager, ""
+		if pkgmanager.IsNodeManager(strings.ToLower(pkgManager)) {
+			pythonPM, nodeFlag = "", pkgManager
+		} else if pkgManager != "" && pkgManager != "pip" && pkgManager != "poetry" {
+			HandleError(fmt.Errorf("unknown --pkg-manager %q (Node.js: npm, pnpm, yarn; Python: pip, poetry)", pkgManager), "package manager")
+		}
+		languageKnown := langFlag != "" || runtimeFlag != "" || useTUI
+		if languageKnown && pkgManager != "" {
+			switch {
+			case isNodeLanguage(languageType) && nodeFlag == "":
+				HandleError(fmt.Errorf("--pkg-manager %q is not a Node.js package manager (use npm, pnpm or yarn)", pkgManager), "package manager")
+			case languageType == scaffolding.LanguagePythonFastAPI && pythonPM == "":
+				HandleError(fmt.Errorf("--pkg-manager %q is not a Python package manager (use pip or poetry)", pkgManager), "package manager")
+			case !isNodeLanguage(languageType) && languageType != scaffolding.LanguagePythonFastAPI:
+				HandleError(fmt.Errorf("--pkg-manager is not used for %s projects", languageType), "package manager")
+			}
+		}
+		nodePM, pmErr := nodePackageManager(nodeFlag)
+		if pmErr != nil {
+			HandleError(pmErr, "package manager")
+		}
+		pkgManager = pythonPM
+
 		// Prepare project options
 		opts := ProjectOptions{
+			NodePM:           nodePM,
+			SkipInstall:      skipInstall,
 			MiddlewareFlag:   middlewareFlag,
 			ControllerType:   controllerType,
 			SkipTests:        skipTests,
@@ -137,7 +168,7 @@ var initCmd = &cobra.Command{
 		LogSuccess(fmt.Sprintf("BFF project '%s' initialized successfully", projectName))
 
 		// Check tools and show personalized guidance
-		showPostInitGuidance(projectName, string(languageType), framework, backendServices)
+		showPostInitGuidance(projectName, string(languageType), framework, backendServices, opts)
 
 		showBackendConfigSummary(backendServices)
 		showSetupInstructions(backendServices, projectName)
@@ -175,8 +206,10 @@ func init() {
 	initCmd.Flags().Bool("no-tui", false, "Disable interactive Terminal UI and use traditional prompts instead")
 	initCmd.Flags().StringP("template", "t", "", "Use a project template (e.g., graphql-api, auth, ecommerce)")
 
+	initCmd.Flags().String("pkg-manager", "", "Package manager: npm, pnpm or yarn for Node.js (default: the one running bffgen, else npm); pip or poetry for Python (default: pip)")
+	initCmd.Flags().Bool("skip-install", false, "Do not install dependencies after creating a Node.js project")
+
 	// Python-specific flags
-	initCmd.Flags().String("pkg-manager", "pip", "Python package manager (pip or poetry)")
 	initCmd.Flags().Bool("async", true, "Generate async FastAPI endpoints (default: true)")
 
 	// Infrastructure scaffolding flags
@@ -271,6 +304,7 @@ func initializeFromTemplate(projectName, templateName string) error {
 		IncludeHealth:    false,
 		IncludeCompose:   false,
 		PkgManager:       "pip",
+		NodePM:           pkgmanager.Manager{Name: pkgmanager.NPM},
 		AsyncEndpoints:   true,
 	}
 

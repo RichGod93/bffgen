@@ -68,3 +68,9 @@ func (m *Manifest) GetRuntimes() []string {
 	}
 	return runtimes
 }
+
+// NodeSetting returns a shared Node.js setting from the nodejs-common section (node_version,
+// docker_node_image, pnpm, yarn), or "" if it is not set.
+func (m *Manifest) NodeSetting(key string) string {
+	return m.GetVersion("nodejs-common", key)
+}

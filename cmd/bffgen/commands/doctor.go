@@ -162,7 +162,7 @@ func runDoctor() error {
 		if projType == "go" {
 			fmt.Println("   - Run 'go mod tidy' to clean up dependencies")
 		} else if projType == "nodejs" {
-			fmt.Println("   - Run 'npm install' to install dependencies")
+			fmt.Printf("   - Run '%s' to install dependencies\n", projectPackageManager(".").Install())
 			fmt.Println("   - Copy .env.example to .env and configure variables")
 		}
 	}
@@ -287,7 +287,7 @@ func checkNodeDependencies() error {
 
 	// Check if node_modules exists
 	if _, err := os.Stat("node_modules"); os.IsNotExist(err) {
-		return fmt.Errorf("node_modules not found (run 'npm install')")
+		return fmt.Errorf("node_modules not found (run '%s')", projectPackageManager(".").Install())
 	}
 
 	return nil

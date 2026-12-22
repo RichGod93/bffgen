@@ -218,7 +218,7 @@ func generateNodeJS() error {
 	fmt.Println("      - src/controllers/ (business logic)")
 	fmt.Println("      - src/services/    (HTTP communication)")
 	fmt.Println("   2. Start your backend services")
-	fmt.Println("   3. Run: npm run dev")
+	fmt.Printf("   3. Run: %s\n", projectPackageManager(".").Run("dev"))
 	fmt.Println("   4. Test your endpoints")
 	fmt.Println()
 	fmt.Println("   Files you edit are kept on the next 'bffgen generate' (see .bffgen/generated.json).")

@@ -1,6 +1,6 @@
 """
 Upstream proxy runtime
-Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
+Managed by bffgen (bffgen:runtime 3). `bffgen generate` replaces this file when
 bffgen ships a newer version and keeps your previous copy as upstream.py.bak.
 
 Generated routers call create_upstream(...).proxy(request, method, path) to forward a
@@ -104,7 +104,7 @@ def build_path(template: str, params: Mapping[str, Any]) -> str:
 
 def _request_headers(request: Request) -> Dict[str, str]:
     headers = {name: request.headers[name] for name in FORWARDED_REQUEST_HEADERS if name in request.headers}
-    request_id = request.headers.get("x-request-id") or getattr(request.state, "request_id", None)
+    request_id = getattr(request.state, "request_id", None) or request.headers.get("x-request-id")
     if request_id:
         headers["x-request-id"] = str(request_id)
     return headers

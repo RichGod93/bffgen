@@ -33,7 +33,7 @@ gh pr create --base master --title "Release v3.6.0"
 
 `scripts/release.sh` sets the version in every place it lives:
 
-- `npm/package.json` (`version`)
+- `npm/package.json` (`version`, and the six `@bffgen/<os>-<arch>` `optionalDependencies`)
 - `internal/registry/versions.yaml` (`metadata.version`, `metadata.bffgen_version`, `metadata.last_updated`)
 - `CHANGELOG.md` (renames `## [Unreleased]`, or adds a `## [X.Y.Z] - date` section to fill in)
 
@@ -42,9 +42,13 @@ CI (`.github/workflows/ci.yml`) then checks the pull request:
 - **release-branch**: the branch is `release/vX.Y.Z`; the version is the same in all three files;
   the CHANGELOG section exists; tag `vX.Y.Z` does not exist yet; `X.Y.Z` is newer than the latest release.
 - **test**: Go tests (race detector) on the minimum and newest Go, gofmt, golangci-lint, gosec, govulncheck.
-- **generated-projects**: for Express, Fastify and FastAPI, `test/e2e/run.sh` generates a project, lints it,
-  runs its own tests, audits its dependencies (`npm audit --omit=dev --audit-level=high` / `pip-audit`)
-  and runs the HTTP and fault-tolerance checks in `test/e2e/checks.js` against mock backends.
+- **generated-projects**: for Express and Fastify (each with npm, pnpm and Yarn) and FastAPI,
+  `test/e2e/run.sh` generates a project, lints it, runs its own tests, audits its production
+  dependencies (high severity and up; `pip-audit` for FastAPI) and runs the HTTP and fault-tolerance
+  checks in `test/e2e/checks.js` against mock backends. `PKG_MANAGER=pnpm test/e2e/run.sh …` runs it locally.
+- **npm-package**: `scripts/test-npm-install.sh` builds the npm packages, publishes them to a throwaway
+  local registry (Verdaccio) and checks that `npm install`, `pnpm add`, Yarn 4 (Plug'n'Play), `npx` and
+  `pnpm dlx` all get a working `bffgen`.
 
 ## What merging does
 
@@ -55,10 +59,14 @@ CI (`.github/workflows/ci.yml`) then checks the pull request:
    stable Go, writes `checksums.txt`, tags `vX.Y.Z` (annotated) at the merge commit, creates a draft
    release with the notes from `scripts/release-notes.sh` (the CHANGELOG section plus install
    instructions), uploads the assets, then publishes the release.
-2. **npm-publish** (if trusted publishing is enabled, see below): `npm publish --provenance` from
-   `npm/`. This runs only after the GitHub release is public, because the npm package's postinstall
-   downloads the binary from it. Otherwise **npm-manual** puts the publish commands in the run summary.
-3. **smoke**: on Linux, macOS and Windows, `npx bffgen@X.Y.Z --version` and
+2. **npm-publish** (if trusted publishing is enabled, see below): `scripts/npm-publish.sh X.Y.Z` with
+   `--provenance`. It downloads the release binaries, verifies them against `checksums.txt`, builds
+   one package per platform (`@bffgen/darwin-arm64`, `@bffgen/linux-x64`, … with `scripts/npm-packages.sh`),
+   publishes those, then `bffgen` itself, whose `optionalDependencies` name them at the same exact
+   version. Packages already on npm are skipped, so a re-run finishes a partial publish. Otherwise
+   **npm-manual** puts the publish command in the run summary.
+3. **smoke**: on Linux, macOS and Windows, `npx bffgen@X.Y.Z --version` (plus `pnpm dlx` and
+   `yarn dlx`) and
    `go install github.com/RichGod93/bffgen/v3/cmd/bffgen@vX.Y.Z` must report `vX.Y.Z`. After a manual
    npm publish, re-run the workflow (*Actions → Release → Run workflow*) to run it.
 
@@ -68,9 +76,14 @@ releasing the next patch version.
 
 ## One-time setup
 
-- **npm trusted publishing** (optional; until it's set up, publish by hand): on npmjs.com, open the
-  `bffgen` package → *Settings* → *Trusted publishing* → GitHub Actions, repository
-  `RichGod93/bffgen`, workflow `release.yml`. Then set the repository variable
+- **npm organisation `bffgen`** (once, before the first 3.11+ publish): the platform packages are
+  `@bffgen/*`, so the scope must exist. On npmjs.com: *Add organization* → `bffgen` (free plan; public
+  packages only).
+- **First publish of the platform packages is by hand** (`scripts/npm-publish.sh X.Y.Z`, see below):
+  npm only offers trusted publishing for packages that already exist.
+- **npm trusted publishing** (optional; until it's set up, publish by hand): on npmjs.com, for
+  `bffgen` **and each of the six `@bffgen/*` packages**, open *Settings* → *Trusted publishing* →
+  GitHub Actions, repository `RichGod93/bffgen`, workflow `release.yml`. Then set the repository variable
   `NPM_TRUSTED_PUBLISHING` to `true` (*Settings → Secrets and variables → Actions → Variables*).
   The workflow never uses a long-lived npm token. While the variable is unset, the run summary
   shows the manual publish commands.
@@ -84,6 +97,10 @@ Publish from a checkout of the tag:
 
 ```bash
 git switch --detach vX.Y.Z
-cd npm && npm publish --access public    # prompts for 2FA in the browser
+npm login                                 # once; needs publish rights on bffgen and the @bffgen scope
+scripts/npm-publish.sh X.Y.Z              # 7 packages: the six @bffgen/* first, then bffgen; 2FA prompts
 npm view bffgen dist-tags.latest          # may take a minute or two to update
 ```
+
+`scripts/npm-publish.sh` needs `gh` (signed in) to download the release assets. Never publish
+`npm/` alone: its `optionalDependencies` must already be on npm at the same version.

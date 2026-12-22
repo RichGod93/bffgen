@@ -1,5 +1,6 @@
 // Generated Express.js BFF server for {{.ProjectName}}
 require('dotenv').config();
+const { randomUUID } = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -11,6 +12,16 @@ const { authenticate, signToken, demoLoginEnabled } = require('./middleware/auth
 
 const app = express();
 const PORT = process.env.PORT || 8080;
+
+// Request ID: a well-formed incoming X-Request-ID is kept, otherwise a UUID is generated.
+// It is returned in the response and forwarded to backends (src/utils/upstream.js).
+const REQUEST_ID = /^[\w.:-]{1,128}$/;
+app.use((req, res, next) => {
+  const incoming = req.headers['x-request-id'];
+  req.id = typeof incoming === 'string' && REQUEST_ID.test(incoming) ? incoming : randomUUID();
+  res.setHeader('X-Request-ID', req.id);
+  next();
+});
 
 // Middleware
 app.use(helmet({
