@@ -1,7 +1,6 @@
 package routes
 
 import (
-	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
@@ -34,16 +33,14 @@ func SetupProxyRoutes(r chi.Router, services map[string]Service) {
 
 		for _, endpoint := range service.Endpoints {
 			// Create reverse proxy
-			proxy := httputil.NewSingleHostReverseProxy(baseURL)
-
-			// Modify the request
-			proxy.Director = func(req *http.Request) {
-				req.Header.Set("X-Forwarded-Host", req.Header.Get("Host"))
-				req.Header.Set("X-Real-IP", req.RemoteAddr)
-				req.URL.Scheme = baseURL.Scheme
-				req.URL.Host = baseURL.Host
-				req.URL.Path = endpoint.Path
-			}
+			proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetXForwarded() // X-Forwarded-For/-Host/-Proto from the incoming request
+				pr.Out.Header.Set("X-Real-IP", pr.In.RemoteAddr)
+				pr.Out.URL.Scheme = baseURL.Scheme
+				pr.Out.URL.Host = baseURL.Host
+				pr.Out.URL.Path = endpoint.Path
+				pr.Out.URL.RawPath = ""
+			}}
 
 			// Add route based on method
 			switch strings.ToUpper(endpoint.Method) {

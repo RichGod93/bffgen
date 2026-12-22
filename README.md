@@ -221,7 +221,7 @@ scaffolds the same dependency set. Generated projects need Node.js 22 or later.
 go install github.com/RichGod93/bffgen/v3/cmd/bffgen@latest
 ```
 
-Requires Go 1.24+. Prebuilt binaries (with `checksums.txt`) are on
+Requires Go 1.26+. Prebuilt binaries (with `checksums.txt`) are on
 [GitHub Releases](https://github.com/RichGod93/bffgen/releases/latest).
 
 ### From Source

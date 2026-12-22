@@ -27,13 +27,13 @@ jobs:
     strategy:
       matrix:
         # minimum supported (go.mod) and newest
-        go-version: ["1.24", "stable"]
+        go-version: ["1.26", "stable"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
 
@@ -42,7 +42,7 @@ jobs:
 
       # Runtime dependencies of generated FastAPI projects, for TestPythonRuntime
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -56,7 +56,7 @@ jobs:
         run: make build
 
       - name: Check code formatting
-        if: matrix.go-version == '1.24'
+        if: matrix.go-version == '1.26'
         run: |
           UNFORMATTED=$(gofmt -s -l cmd internal)
           if [ -n "$UNFORMATTED" ]; then
@@ -65,17 +65,15 @@ jobs:
             exit 1
           fi
 
-      # golangci-lint v1.64.8 only supports Go <= 1.24
       - name: Run linter
-        if: matrix.go-version == '1.24'
+        if: matrix.go-version == '1.26'
         run: |
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v1.64.8/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v1.64.8
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.16.0/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.16.0
           "$(go env GOPATH)/bin/golangci-lint" run --timeout=5m ./...
 
       - name: Security scan (gosec)
-        if: matrix.go-version == '1.24'
+        if: matrix.go-version == '1.26'
         run: |
-          # gosec v2.29 needs Go 1.25 to build; setup-go sets GOTOOLCHAIN=local
           GOTOOLCHAIN=auto go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
           # G703/G704 are the taint-analysis variants of G304/G107: bffgen writes to user-chosen
           # project paths and proxies to user-configured backend URLs by design
@@ -113,15 +111,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: matrix.lang == 'python-fastapi'
         with:
           python-version: "3.12"
@@ -148,11 +146,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -170,7 +168,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 

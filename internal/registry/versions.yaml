@@ -6,9 +6,9 @@
 # Update with: bffgen update-deps
 
 metadata:
-  version: "3.11.0"
+  version: "3.11.1"
   last_updated: "2026-12-22T00:00:00Z"
-  bffgen_version: "3.11.0"
+  bffgen_version: "3.11.1"
 
 # Node.js Express Runtime
 nodejs-express:

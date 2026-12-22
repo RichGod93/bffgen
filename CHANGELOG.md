@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.11.1] - 2026-12-22
+
+Maintenance release: dependency updates, and the first npm release published from CI with
+trusted publishing (OIDC, with provenance) instead of by hand.
+
+### Changed
+- Building bffgen from source (`go install`) needs **Go 1.26** or later (was 1.24, which no longer gets
+  security fixes). With Go's default `GOTOOLCHAIN=auto`, an older Go downloads 1.26 by itself.
+- Go dependencies updated: bubbles 1.0.1, bubbletea 1.3.11, lipgloss 1.1.1, fsnotify 1.10.1,
+  chi 5.5.0, golang-jwt 5.4.0, go-redis 9.24.1, progressbar 3.19.1, cobra 1.10.2.
+- The proxy in `bffgen dev` uses `httputil.ReverseProxy`'s
+  `Rewrite` (`Director` is deprecated in Go 1.26). It now sends standard `X-Forwarded-For`,
+  `X-Forwarded-Host` and `X-Forwarded-Proto` headers; `X-Forwarded-Host` used to be empty.
+
+### Internal
+- CI: golangci-lint v2 (same checks as before), GitHub Actions updates, and the release smoke test's
+  `yarn dlx` no longer waits out Yarn's one-day quarantine of new versions.
+
 ## [3.11.0] - 2026-12-22
 
 bffgen installs and runs with npm, pnpm and Yarn, and generated Node.js projects can use any of the

@@ -225,3 +225,32 @@ func TestService_Structure(t *testing.T) {
 		t.Errorf("Expected ExposeAs '/api/test', got %s", endpoint.ExposeAs)
 	}
 }
+
+func TestProxyRewritesToBackend(t *testing.T) {
+	var got *http.Request
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	r := chi.NewRouter()
+	SetupProxyRoutes(r, map[string]Service{"users": {
+		BaseURL:   backend.URL,
+		Endpoints: []Endpoint{{Name: "get", Path: "/internal/users", Method: "GET", ExposeAs: "/api/users"}},
+	}})
+
+	req := httptest.NewRequest(http.MethodGet, "http://bff.example/api/users?limit=5", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || got == nil {
+		t.Fatalf("status %d, backend called: %v", rec.Code, got != nil)
+	}
+	if got.URL.Path != "/internal/users" || got.URL.RawQuery != "limit=5" {
+		t.Errorf("backend got %s?%s", got.URL.Path, got.URL.RawQuery)
+	}
+	if got.Header.Get("X-Forwarded-Host") != "bff.example" || got.Header.Get("X-Forwarded-For") == "" || got.Header.Get("X-Real-IP") == "" {
+		t.Errorf("forwarding headers: %v", got.Header)
+	}
+}
