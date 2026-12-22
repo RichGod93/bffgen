@@ -1,59 +1,39 @@
 #!/usr/bin/env node
 
 /**
- * bffgen npm binary wrapper
- * Executes the platform-specific downloaded binary
+ * bffgen npm wrapper: runs the native bffgen binary for this platform.
+ * See lib/binary.js for where the binary comes from.
  */
 
+"use strict";
+
 const { spawn } = require("child_process");
-const path = require("path");
-const fs = require("fs");
-const { getBinaryName } = require("../scripts/platform");
+const { ensureBinary } = require("../lib/binary");
 
-// Find binary
-const binaryName = getBinaryName();
-const binaryPath = path.join(__dirname, binaryName);
+async function main() {
+  let binary;
+  try {
+    binary = await ensureBinary();
+  } catch (error) {
+    console.error(`bffgen: could not find or download the bffgen binary: ${error.message}`);
+    console.error("Reinstall without skipping optional dependencies, or install with Go:");
+    console.error("  go install github.com/RichGod93/bffgen/v3/cmd/bffgen@latest");
+    process.exit(1);
+  }
 
-// Check if binary exists
-if (!fs.existsSync(binaryPath)) {
-  console.error("❌ bffgen binary not found!");
-  console.error(
-    "\nThe binary should have been downloaded during installation."
-  );
-  console.error("Try reinstalling:");
-  console.error("  npm install -g bffgen");
-  console.error("\nOr install via Go:");
-  console.error("  go install github.com/RichGod93/bffgen/v3/cmd/bffgen@latest");
-  process.exit(1);
+  const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => child.kill(signal));
+  }
+  child.on("error", (error) => {
+    console.error(`bffgen: failed to run ${binary}: ${error.message}`);
+    process.exit(1);
+  });
+  child.on("exit", (code, signal) => {
+    if (signal) process.kill(process.pid, signal);
+    else process.exit(code ?? 0);
+  });
 }
 
-// Execute binary with all arguments
-const args = process.argv.slice(2);
-const child = spawn(binaryPath, args, {
-  stdio: "inherit",
-  cwd: process.cwd(),
-  env: process.env,
-});
-
-// Handle exit
-child.on("error", (error) => {
-  console.error("Failed to execute bffgen:", error.message);
-  process.exit(1);
-});
-
-child.on("exit", (code, signal) => {
-  if (signal) {
-    process.kill(process.pid, signal);
-  } else {
-    process.exit(code || 0);
-  }
-});
-
-// Handle signals
-process.on("SIGINT", () => {
-  child.kill("SIGINT");
-});
-
-process.on("SIGTERM", () => {
-  child.kill("SIGTERM");
-});
+main();

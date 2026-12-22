@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   {{.ProjectName}}-bff:
     build:
@@ -20,11 +18,12 @@ services:
         condition: service_healthy
     networks:
       - bff-network
+    # Mounts the source over the image and restarts on changes (node --watch).
+    # node_modules stays the image's own copy (production dependencies only).
     volumes:
-      - .:/app
-      - /app/node_modules
+      - ./src:/app/src
     restart: unless-stopped
-    command: ["npm", "run", "dev"]
+    command: ["node", "--watch", "src/index.js"]
 
   redis:
     image: redis:7-alpine

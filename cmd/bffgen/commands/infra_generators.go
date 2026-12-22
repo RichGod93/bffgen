@@ -8,6 +8,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/RichGod93/bffgen/v3/internal/pkgmanager"
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
 	"github.com/RichGod93/bffgen/v3/internal/templates"
 	"github.com/RichGod93/bffgen/v3/internal/types"
@@ -22,6 +23,8 @@ type InfraTemplateData struct {
 	Version         string
 	IncludeDocker   bool
 	BackendServices []BackendServiceData
+	PM              pkgmanager.Manager // Node.js package manager
+	NodeImage       string             // Node.js base image for Dockerfiles
 }
 
 // BackendServiceData holds backend service information for templates
@@ -32,7 +35,7 @@ type BackendServiceData struct {
 }
 
 // generateCIWorkflow generates GitHub Actions CI/CD workflow
-func generateCIWorkflow(projectName string, langType scaffolding.LanguageType, includeDocker bool) error {
+func generateCIWorkflow(projectName string, langType scaffolding.LanguageType, includeDocker bool, pm pkgmanager.Manager) error {
 	// Create .github/workflows directory
 	workflowDir := filepath.Join(projectName, ".github", "workflows")
 	if err := os.MkdirAll(workflowDir, utils.ProjectDirPerm); err != nil {
@@ -59,8 +62,9 @@ func generateCIWorkflow(projectName string, langType scaffolding.LanguageType, i
 	}
 
 	data := InfraTemplateData{
-		ProjectName:   projectName,
+		ProjectName:   projectBaseName(projectName),
 		IncludeDocker: includeDocker,
+		PM:            pm,
 	}
 
 	var buf bytes.Buffer
@@ -78,7 +82,7 @@ func generateCIWorkflow(projectName string, langType scaffolding.LanguageType, i
 }
 
 // generateDockerfile generates production Dockerfile and .dockerignore
-func generateDockerfile(projectName string, langType scaffolding.LanguageType, framework string, port int) error {
+func generateDockerfile(projectName string, langType scaffolding.LanguageType, framework string, port int, pm pkgmanager.Manager) error {
 	// Determine which templates to use
 	var dockerfilePath, dockerignorePath string
 	if langType == scaffolding.LanguageGo {
@@ -101,9 +105,11 @@ func generateDockerfile(projectName string, langType scaffolding.LanguageType, f
 	}
 
 	data := InfraTemplateData{
-		ProjectName: projectName,
+		ProjectName: projectBaseName(projectName),
 		Port:        port,
 		Framework:   framework,
+		PM:          pm,
+		NodeImage:   nodeSetting("docker_node_image", "node:24-alpine"),
 	}
 
 	var dockerBuf bytes.Buffer
@@ -290,4 +296,13 @@ func generateDockerCompose(projectName string, langType scaffolding.LanguageType
 	}
 
 	return nil
+}
+
+// projectBaseName is the project's name for image tags and coverage labels: the directory
+// name, also when the infra is added from inside the project (".").
+func projectBaseName(projectDir string) string {
+	if abs, err := filepath.Abs(projectDir); err == nil {
+		return filepath.Base(abs)
+	}
+	return filepath.Base(projectDir)
 }

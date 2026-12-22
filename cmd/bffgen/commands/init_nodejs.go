@@ -41,6 +41,8 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 		BackendServicesEnv: templates.GenerateBackendServicesEnv(services),
 		BackendsJSON:       templates.GenerateBackendsJSON(services),
 		BackendServices:    services,
+		PM:                 opts.nodePM(),
+		NodeEngines:        nodeSetting("node_version", ">=22"),
 	}
 
 	versions, err := templates.LoadVersions(data.Runtime)
@@ -86,6 +88,10 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 	}
 
 	if err := os.WriteFile(filepath.Join(projectName, "package.json"), []byte(packageContent), utils.ProjectFilePerm); err != nil {
+		return err
+	}
+
+	if err := writePackageManagerFiles(projectName, data.PM); err != nil {
 		return err
 	}
 
@@ -180,6 +186,8 @@ func createNodeFastifyMainFileWithOptions(projectName string, backendServs []typ
 		BackendServicesEnv: templates.GenerateBackendServicesEnv(services),
 		BackendsJSON:       templates.GenerateBackendsJSON(services),
 		BackendServices:    services,
+		PM:                 opts.nodePM(),
+		NodeEngines:        nodeSetting("node_version", ">=22"),
 	}
 
 	versions, err := templates.LoadVersions(data.Runtime)
@@ -225,6 +233,10 @@ func createNodeFastifyMainFileWithOptions(projectName string, backendServs []typ
 	}
 
 	if err := os.WriteFile(filepath.Join(projectName, "package.json"), []byte(packageContent), utils.ProjectFilePerm); err != nil {
+		return err
+	}
+
+	if err := writePackageManagerFiles(projectName, data.PM); err != nil {
 		return err
 	}
 

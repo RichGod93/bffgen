@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/RichGod93/bffgen/v3/internal/registry"
 	"github.com/spf13/cobra"
@@ -94,6 +95,9 @@ func runUpdateDeps(cmd *cobra.Command, args []string) error {
 
 			if cache != nil {
 				newVersion, cached = cache.Get(rt, pkg)
+				if cached && rt != "python-fastapi" {
+					newVersion = strings.TrimPrefix(newVersion, "^") // cached by bffgen < 3.11
+				}
 			}
 
 			if !cached {
@@ -102,7 +106,7 @@ func runUpdateDeps(cmd *cobra.Command, args []string) error {
 				if rt == "python-fastapi" {
 					newVersion, fetchErr = pypiClient.GetLatestVersionWithRange(pkg)
 				} else {
-					newVersion, fetchErr = npmClient.GetLatestVersionWithPrefix(pkg)
+					newVersion, fetchErr = npmClient.GetLatestVersion(pkg) // exact: generated projects pin exact versions
 				}
 
 				if fetchErr != nil {

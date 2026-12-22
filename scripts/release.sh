@@ -36,6 +36,7 @@ today="$(date -u +%Y-%m-%d)"
 node -e '
   const fs = require("fs"); const f = "npm/package.json";
   const pkg = JSON.parse(fs.readFileSync(f, "utf8")); pkg.version = process.argv[1];
+  for (const dep of Object.keys(pkg.optionalDependencies || {})) pkg.optionalDependencies[dep] = process.argv[1];
   fs.writeFileSync(f, JSON.stringify(pkg, null, 2) + "\n");
 ' "$version"
 

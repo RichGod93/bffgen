@@ -103,6 +103,13 @@ jobs:
       fail-fast: false
       matrix:
         lang: [nodejs-express, nodejs-fastify, python-fastapi]
+        pkg-manager: [npm]
+        include:
+          - { lang: nodejs-express, pkg-manager: pnpm }
+          - { lang: nodejs-fastify, pkg-manager: pnpm }
+          - { lang: nodejs-express, pkg-manager: yarn }
+          - { lang: nodejs-fastify, pkg-manager: yarn }
+    name: generated-projects (${{ matrix.lang }}, ${{ matrix.pkg-manager }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -119,13 +126,41 @@ jobs:
         with:
           python-version: "3.12"
 
+      # pnpm and Yarn come from the generated package.json "packageManager" field
+      - name: Enable corepack
+        if: matrix.pkg-manager != 'npm'
+        run: corepack enable
+
       - name: Build bffgen
         run: go build -o "$RUNNER_TEMP/bffgen" ./cmd/bffgen
 
       - name: End-to-end
         env:
           BFFGEN: ${{ runner.temp }}/bffgen
+          PKG_MANAGER: ${{ matrix.pkg-manager }}
         run: test/e2e/run.sh "${{ matrix.lang }}" "$RUNNER_TEMP/e2e"
+
+  # The npm packages (bffgen + six @bffgen/<os>-<arch> binary packages) install and run with
+  # npm, pnpm and Yarn 4, checked against a local registry before anything is published
+  npm-package:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Install pnpm
+        run: npm install -g pnpm@latest
+
+      - name: Install bffgen with npm, pnpm and Yarn
+        run: scripts/test-npm-install.sh
 
   integration:
     runs-on: ubuntu-latest

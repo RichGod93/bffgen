@@ -1,14 +1,24 @@
 // Generated Fastify BFF server for {{.ProjectName}}
 require('dotenv').config();
+const { randomUUID } = require('crypto');
 const Fastify = require('fastify');
 // Requiring auth.js checks JWT_SECRET: in production the server won't start without a real one
 const { authenticate, signToken, demoLoginEnabled } = require('./middleware/auth');
 
 const PORT = process.env.PORT || 8080;
 
+// Request ID: a well-formed incoming X-Request-ID is kept, otherwise a UUID is generated.
+// It is returned in the response and forwarded to backends (src/utils/upstream.js).
+const REQUEST_ID = /^[\w.:-]{1,128}$/;
+function requestId(req) {
+  const incoming = req.headers['x-request-id'];
+  return typeof incoming === 'string' && REQUEST_ID.test(incoming) ? incoming : randomUUID();
+}
+
 // Build the Fastify app with all plugins and routes (used by start() and by tests)
 async function buildApp() {
   const fastify = Fastify({
+    genReqId: requestId,
     logger: {
       level: process.env.LOG_LEVEL || 'info',
       transport: process.env.NODE_ENV === 'development' ? {
@@ -73,6 +83,7 @@ async function buildApp() {
   // Request logging hook
   fastify.addHook('onRequest', async (request, reply) => {
     request.startTime = Date.now();
+    reply.header('X-Request-ID', request.id);
   });
 
   fastify.addHook('onResponse', async (request, reply) => {

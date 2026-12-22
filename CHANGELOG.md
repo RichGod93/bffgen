@@ -5,6 +5,67 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.11.0] - 2026-12-22
+
+bffgen installs and runs with npm, pnpm and Yarn, and generated Node.js projects can use any of the
+three. See [Package managers](README.md#package-managers).
+
+### Added
+- **pnpm and Yarn projects**: `init --pkg-manager npm|pnpm|yarn` for Node.js (Express, Fastify). Without
+  the flag a project uses the package manager that ran bffgen (`pnpm dlx`, `yarn dlx`, `npx`), else npm.
+  The choice sets the package.json `validate` script, `"packageManager"` (pnpm 12.30.1 / Yarn 4.19.0,
+  read by corepack), the README and next steps, the Dockerfile and the CI workflow. Yarn projects get
+  `.yarnrc.yml` (`nodeLinker: node-modules`) and Yarn's .gitignore entries; pnpm projects get
+  `pnpm-workspace.yaml`, whose `allowBuilds` denies the two dependency build scripts they don't need.
+  `generate`, `doctor` and `test` print commands for the package manager a project uses
+  (`"packageManager"`, else its lockfile).
+- `init --skip-install`. Without it, `init` installs the dependencies, asking first in a terminal
+  (also under `CI=true`, where Yarn would otherwise refuse to create the new project's `yarn.lock`).
+- Request IDs (Express, Fastify, FastAPI): a well-formed `X-Request-ID` (letters, digits, `_.:-`, up to
+  128) is kept, anything else is replaced by a UUID. The ID is returned in the response and forwarded to
+  backends. Express previously never set one, so aggregate sources got none.
+
+### Changed
+- **npm package**: the binary now ships in per-platform optional dependencies (`@bffgen/darwin-arm64`,
+  `@bffgen/linux-x64`, …) instead of a postinstall download, so `pnpm add`/`pnpm dlx` (pnpm blocks
+  dependency install scripts) and Yarn Plug'n'Play work. Without the platform package (e.g.
+  `--omit=optional`) the first run downloads the binary from the GitHub release, verifies it against
+  `checksums.txt` and caches it; `BFFGEN_BINARY` points to a binary you provide. `execBffgenSync` in the
+  programmatic API no longer goes through a shell; `init()` accepts `pkgManager` and `skipInstall`.
+- **Exact dependency versions** in generated Node.js projects (newest release in the same major as
+  before, e.g. express 4.22.3, fastify 5.12.10), so a bffgen release always scaffolds the same
+  dependency set. `update-deps` writes exact versions.
+- **Node.js 22+**: generated projects have `"engines": { "node": ">=22" }`; the generated CI tests on
+  Node.js 22 and 24.
+- **Dockerfile** (`--include-docker`): `node:24-alpine`; production dependencies installed from the
+  lockfile with the project's package manager (`npm ci --omit=dev` replaces the deprecated
+  `--only=production`); runs as the image's non-root `node` user (the old `adduser -u 1000` clashed
+  with it); health check on `/health` (was `/healthz`, which the app does not serve) with Node's
+  `fetch`, so the image needs no curl.
+- **CI workflow** (`--include-ci`): current action versions, `permissions: contents: read`, and the
+  dependency audit fails the build on high-severity advisories in production dependencies (it was
+  `--audit-level=moderate || true`).
+- **docker-compose** (`--include-compose`): runs `node --watch` with `src/` mounted, instead of
+  `npm run dev` in the production image; the obsolete `version:` key is gone.
+- Generated route and aggregate files describe regeneration correctly: `generate` keeps a file once
+  you edit it (`--force` regenerates it and saves yours as `.bak`).
+
+### Fixed
+- `init` for Node.js no longer writes a stray `bff.config.yaml` (Node.js projects use
+  `bffgen.config.json`), and the README it writes names the right config file.
+- `init` no longer installs dependencies after you answer "n"; outside a terminal it installs unless
+  `--skip-install` is given.
+- The next-steps output printed a literal `[bold]cd …[reset]`.
+- `generate --help` described Go code only.
+- Fastify tests failed under pnpm: Jest's `transformIgnorePatterns` now also matches pnpm's
+  `node_modules/.pnpm/` layout.
+
+### Upgrading an existing project
+Run `bffgen generate` to refresh the route files and `src/utils/upstream.js` (FastAPI:
+`utils/upstream.py`; previous copies are kept as `.bak`). `src/index.js` (FastAPI: `main.py`) is yours:
+to get request IDs, copy the request-ID block from a newly generated project. Infra files from
+`add-infra` are not rewritten; delete and re-add them to get the new Dockerfile and CI workflow.
+
 ## [3.10.0] - 2026-10-24
 
 One JWT authentication module for Express and Fastify, with no known secret and no production

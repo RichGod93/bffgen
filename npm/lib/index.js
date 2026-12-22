@@ -3,24 +3,28 @@
  * Use bffgen from JavaScript/TypeScript code
  */
 
-const { execSync: nodeExecSync, spawn } = require("child_process");
-const path = require("path");
-const { getBinaryName } = require("../scripts/platform");
+"use strict";
 
-const BINARY_PATH = path.join(__dirname, "..", "bin", getBinaryName());
+const { execFileSync, spawn } = require("child_process");
+const { findBinary, ensureBinary } = require("./binary");
+
+function syncBinary() {
+  const binary = findBinary();
+  if (!binary) {
+    throw new Error("bffgen binary not available yet; call an async function (e.g. exec) once to download it");
+  }
+  return binary;
+}
 
 /**
- * Execute bffgen command synchronously
+ * Execute bffgen command synchronously. Arguments are passed to the binary directly, never
+ * through a shell, so they need no quoting or escaping.
  * @param {string[]} args - Command arguments
- * @param {Object} options - Execution options
- * @returns {Buffer} - Command output
+ * @param {Object} options - child_process.execFileSync options
+ * @returns {string} - Command output
  */
 function execBffgenSync(args, options = {}) {
-  const command = `"${BINARY_PATH}" ${args.join(" ")}`;
-  return nodeExecSync(command, {
-    encoding: "utf8",
-    ...options,
-  });
+  return execFileSync(syncBinary(), args, { encoding: "utf8", ...options });
 }
 
 /**
@@ -29,9 +33,10 @@ function execBffgenSync(args, options = {}) {
  * @param {Object} options - Execution options
  * @returns {Promise<string>} - Command output
  */
-function exec(args, options = {}) {
+async function exec(args, options = {}) {
+  const binary = await ensureBinary();
   return new Promise((resolve, reject) => {
-    const child = spawn(BINARY_PATH, args, {
+    const child = spawn(binary, args, {
       ...options,
       cwd: options.cwd || process.cwd(),
     });
@@ -75,6 +80,8 @@ function exec(args, options = {}) {
  * @param {string} options.framework - Framework (chi, echo, fiber, express, fastify)
  * @param {boolean} options.skipTests - Skip test generation
  * @param {boolean} options.skipDocs - Skip documentation generation
+ * @param {string} options.pkgManager - Package manager: npm, pnpm or yarn (Node.js); pip or poetry (Python)
+ * @param {boolean} options.skipInstall - Do not install dependencies after creating the project
  * @returns {Promise<string>}
  */
 async function init(options) {
@@ -94,6 +101,14 @@ async function init(options) {
 
   if (options.skipDocs) {
     args.push("--skip-docs");
+  }
+
+  if (options.pkgManager) {
+    args.push("--pkg-manager", options.pkgManager);
+  }
+
+  if (options.skipInstall) {
+    args.push("--skip-install");
   }
 
   return exec(args, { stdio: "inherit" });

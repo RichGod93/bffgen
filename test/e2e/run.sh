@@ -8,6 +8,7 @@
 # BFFGEN   CLI to test (default: bffgen on PATH)
 # PYTHON   interpreter for the FastAPI virtualenv (default: python3)
 # AUDIT=0  skip npm audit / pip-audit (they need network access to the advisory databases)
+# PKG_MANAGER  npm (default), pnpm or yarn, for the Node.js targets (init --pkg-manager)
 set -uo pipefail
 
 lang="${1:?usage: $0 <lang> <workdir>}"
@@ -41,7 +42,23 @@ production_login_404() {
 
 mkdir -p "$work" && work="$(cd "$work" && pwd)"
 rm -rf "$work/app"
-(cd "$work" && yes "" | head -n 50 | "$bffgen" init app --lang "$lang" --no-tui >"$work/init.log" 2>&1)
+pm="${PKG_MANAGER:-npm}"
+init_flags=()
+case "$lang" in nodejs-*) init_flags=(--pkg-manager "$pm" --skip-install) ;; esac
+# Node.js package manager commands; Yarn 4 runs through corepack (the release in "packageManager")
+yarn=(yarn); command -v corepack >/dev/null && yarn=(corepack yarn)
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+case "$pm" in
+  npm)  install=(npm install --no-audit --no-fund); run=(npm run); exec_=(npx); lockfile=package-lock.json
+        audit=(npm audit --omit=dev --audit-level=high) ;;
+  pnpm) install=(pnpm install); run=(pnpm run); exec_=(pnpm exec); lockfile=pnpm-lock.yaml
+        audit=(pnpm audit --prod --audit-level high) ;;
+  # a new project has no yarn.lock yet; Yarn makes installs immutable in CI, which forbids creating it
+  yarn) install=(env YARN_ENABLE_IMMUTABLE_INSTALLS=false "${yarn[@]}" install); run=("${yarn[@]}" run); exec_=("${yarn[@]}" run); lockfile=yarn.lock
+        audit=("${yarn[@]}" npm audit --environment production --severity high) ;;
+  *) echo "unknown PKG_MANAGER $pm"; exit 2 ;;
+esac
+(cd "$work" && yes "" | head -n 50 | "$bffgen" init app --lang "$lang" --no-tui ${init_flags[@]+"${init_flags[@]}"} >"$work/init.log" 2>&1)
 [ -d "$work/app" ] || { echo "FAIL  bffgen init"; cat "$work/init.log"; exit 1; }
 cd "$work/app" || exit 1
 
@@ -50,10 +67,11 @@ case "$lang" in
     python3 -I "$here/fixtures.py" node bffgen.config.json
     step "bffgen generate" "$bffgen" generate
     step "bffgen generate --check (idempotent)" "$bffgen" generate --check
-    [ -d node_modules ] || step "npm install" npm install --no-audit --no-fund
-    step "npm run lint" npm run lint
-    step "npm test" npx jest --silent
-    [ "${AUDIT:-1}" = 0 ] || step "npm audit (production deps, high+)" npm audit --omit=dev --audit-level=high
+    step "$pm install" "${install[@]}"
+    step "$pm wrote $lockfile" test -f "$lockfile"
+    step "$pm run lint" "${run[@]}" lint
+    step "$pm test" "${exec_[@]}" jest --silent
+    [ "${AUDIT:-1}" = 0 ] || step "$pm audit (production deps, high+)" "${audit[@]}"
     # src/middleware/auth.js runs its JWT_SECRET checks when src/index.js is loaded
     step "production: refuses to start without JWT_SECRET" sh -c 'NODE_ENV=production JWT_SECRET= node -e "require(\"./src/index\")" 2>&1 | grep "JWT_SECRET must be set"'
     step "production: refuses the .env.example placeholder secret" sh -c 'NODE_ENV=production JWT_SECRET=$(sed -n "s/^JWT_SECRET=//p" .env.example) node -e "require(\"./src/index\")" 2>&1 | grep "JWT_SECRET is a bffgen placeholder"'

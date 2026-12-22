@@ -12,8 +12,12 @@ import (
 
 var generateCmd = &cobra.Command{
 	Use:   "generate",
-	Short: "Generate Go code for routes from config",
-	Long:  `Generate Go code for routes from bff.config.yaml configuration.`,
+	Short: "Generate route code from the project config",
+	Long: `Generate route and aggregation code from the project config:
+  bffgen.config.json (Node.js), bffgen.config.py.json (Python) or bff.config.yaml (Go).
+
+Files you have edited since bffgen wrote them are kept (tracked in .bffgen/generated.json);
+--force regenerates them and saves your versions as <file>.bak.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if err := generate(); err != nil {
 			HandleError(err, "code generation")

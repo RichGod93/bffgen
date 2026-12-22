@@ -168,7 +168,7 @@ func TestRenderTemplate(t *testing.T) {
 				Versions:    mustLoadVersions("nodejs-express"),
 			},
 			wantErr:  false,
-			contains: []string{"my-bff", `"express": "^`, "node --watch"},
+			contains: []string{"my-bff", `"express": "4.`, "node --watch", `"validate": "npm run lint && npm run format:check && npm test"`},
 		},
 	}
 
@@ -550,7 +550,7 @@ func TestTemplateRendering(t *testing.T) {
 				ProjectName: "my-project",
 				Versions:    mustLoadVersions("nodejs-express"),
 			},
-			wantContains: []string{`"name": "my-project"`, `"express": "^`},
+			wantContains: []string{`"name": "my-project"`, `"express": "4.`},
 			wantErr:      false,
 		},
 	}

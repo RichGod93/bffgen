@@ -34,6 +34,11 @@ const show = r => JSON.stringify({ status: r.status, body: r.body });
   let r = await call('/api/users/42?limit=5&tag=a&tag=b', { headers: { 'x-request-id': 'trace-1' } });
   check('path param substituted, query forwarded verbatim', r.status === 200 && r.body.url === '/api/users/42?limit=5&tag=a&tag=b', show(r));
   check('authorization and x-request-id forwarded', r.body.auth === true && r.body.requestId === 'trace-1', show(r));
+  check('x-request-id returned to the caller', r.headers.get('x-request-id') === 'trace-1', r.headers.get('x-request-id'));
+  r = await call('/api/users/42', { headers: { 'x-request-id': 'bad id <script>' } });
+  check('malformed x-request-id replaced by a generated one', /^[0-9a-f-]{36}$/.test(r.body.requestId) && r.headers.get('x-request-id') === r.body.requestId, show(r));
+  r = await call('/api/users/42');
+  check('request id generated when none is sent', /^[0-9a-f-]{36}$/.test(r.body.requestId || ''), show(r));
   check('allowlisted response header forwarded (cache-control)', r.headers.get('cache-control') === 'max-age=5', r.headers.get('cache-control'));
   check('other backend headers not forwarded (x-internal)', r.headers.get('x-internal') === null, r.headers.get('x-internal'));
 

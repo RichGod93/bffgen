@@ -1,6 +1,6 @@
 /**
  * Upstream proxy runtime
- * Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 3). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as upstream.js.bak.
  *
  * Generated routes call createUpstream(...).proxy(req, res, route) to forward a
@@ -94,8 +94,8 @@ function requestHeaders(req) {
       headers[name] = req.headers[name];
     }
   }
-  // Propagate the caller's correlation id; fall back to the framework's request id
-  const requestId = req.headers['x-request-id'] || req.id;
+  // Propagate the request id: the caller's X-Request-ID if well-formed, else a generated one (see src/index.js)
+  const requestId = req.id || req.headers['x-request-id'];
   if (requestId) {
     headers['x-request-id'] = String(requestId);
   }

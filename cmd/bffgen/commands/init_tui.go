@@ -120,18 +120,20 @@ func initializeProjectWithTUIConfig(
 			return fmt.Errorf("failed to create README.md: %w", err)
 		}
 	} else {
-		// Create BFF config and README
-		if err := createBFFConfig(projectName, services); err != nil {
-			return fmt.Errorf("failed to create bff.config.yaml: %w", err)
+		// Create BFF config (Node.js projects use bffgen.config.json, written with the main file) and README
+		if !isNodeLanguage(langType) {
+			if err := createBFFConfig(projectName, services); err != nil {
+				return fmt.Errorf("failed to create bff.config.yaml: %w", err)
+			}
 		}
-		if err := createReadme(projectName, langType); err != nil {
+		if err := createReadme(projectName, langType, opts.nodePM()); err != nil {
 			return fmt.Errorf("failed to create README.md: %w", err)
 		}
 	}
 
 	// Generate infrastructure files based on flags
 	if opts.IncludeCI {
-		if err := generateCIWorkflow(projectName, langType, opts.IncludeDocker); err != nil {
+		if err := generateCIWorkflow(projectName, langType, opts.IncludeDocker, opts.nodePM()); err != nil {
 			fmt.Printf("⚠️  Warning: Failed to generate CI workflow: %v\n", err)
 		} else {
 			fmt.Println("✅ Generated GitHub Actions CI/CD workflow")
@@ -139,7 +141,7 @@ func initializeProjectWithTUIConfig(
 	}
 
 	if opts.IncludeDocker {
-		if err := generateDockerfile(projectName, langType, framework, 8080); err != nil {
+		if err := generateDockerfile(projectName, langType, framework, 8080, opts.nodePM()); err != nil {
 			fmt.Printf("⚠️  Warning: Failed to generate Dockerfile: %v\n", err)
 		} else {
 			fmt.Println("✅ Generated production Dockerfile and .dockerignore")

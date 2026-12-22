@@ -112,7 +112,7 @@ jobs:
           fi
 
       # Assets are uploaded to a draft first, so the release only becomes visible (and the npm
-      # postinstall can only find it) once every binary and checksums.txt is in place
+      # fallback download and the npm packages can use it) once every binary and checksums.txt is in place
       - name: Create or complete the GitHub release
         run: |
           if ! gh release view "v$VERSION" >/dev/null 2>&1; then
@@ -150,11 +150,13 @@ jobs:
       # Trusted publishing (OIDC) needs npm >= 11.5.1
       - run: npm install -g npm@11
 
+      # The six @bffgen/<os>-<arch> binary packages first, then bffgen, whose optional
+      # dependencies they are. Packages already on npm are skipped.
       - name: Publish
-        working-directory: npm
-        run: |
-          [ "$(node -p 'require("./package.json").version')" = "$VERSION" ]
-          npm publish --provenance --access public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_PUBLISH_FLAGS: --provenance
+        run: scripts/npm-publish.sh "$VERSION"
 
   # Tell the maintainer to publish by hand when the npm job is not enabled
   npm-manual:
@@ -171,11 +173,12 @@ jobs:
           {
             echo "### npm publish needed for bffgen@$VERSION"
             echo
-            echo "The GitHub release v$VERSION is published. Publish the npm package from the tag:"
+            echo "The GitHub release v$VERSION is published. Publish the npm packages from the tag"
+            echo "(the six @bffgen/<os>-<arch> binary packages, then bffgen):"
             echo
             echo '```bash'
             echo "git fetch --tags && git switch --detach v$VERSION"
-            echo "cd npm && npm publish --access public"
+            echo "scripts/npm-publish.sh $VERSION"
             echo '```'
             echo
             echo "Then re-run this workflow (Actions → Release → Run workflow) to smoke-test it."
@@ -208,6 +211,15 @@ jobs:
             echo "attempt $attempt: $out"; sleep 20
           done
           exit 1
+
+      - name: pnpm dlx and yarn dlx bffgen@<version> --version
+        shell: bash
+        run: |
+          npm install -g pnpm@latest
+          pnpm dlx "bffgen@$VERSION" --version | grep "v$VERSION"
+          mkdir -p "$RUNNER_TEMP/yarn" && cd "$RUNNER_TEMP/yarn"
+          echo '{"name":"smoke","private":true}' > package.json
+          COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack yarn@4 dlx "bffgen@$VERSION" --version | grep "v$VERSION"
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

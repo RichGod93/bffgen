@@ -62,7 +62,7 @@ func (c *NPMClient) GetLatestVersionWithPrefix(packageName string) (string, erro
 	return "^" + version, nil
 }
 
-// FetchAllVersions fetches latest versions for multiple packages concurrently
+// FetchAllVersions fetches the exact latest versions of several packages concurrently
 func (c *NPMClient) FetchAllVersions(packages []string) (map[string]string, error) {
 	type result struct {
 		pkg string
@@ -75,7 +75,7 @@ func (c *NPMClient) FetchAllVersions(packages []string) (map[string]string, erro
 	// Fetch concurrently
 	for _, pkg := range packages {
 		go func(p string) {
-			v, e := c.GetLatestVersionWithPrefix(p)
+			v, e := c.GetLatestVersion(p)
 			results <- result{pkg: p, ver: v, err: e}
 		}(pkg)
 	}
