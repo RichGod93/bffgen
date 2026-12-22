@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use bffgen, please cite it using the metadata below."
+title: "bffgen: Backend-for-Frontend scaffolding CLI"
+type: software
+authors:
+  - family-names: Usen
+    given-names: RichGod
+    orcid: "https://orcid.org/0009-0007-7699-0855"
+version: 3.12.0
+date-released: 2026-12-22
+doi: 10.5281/zenodo.25527286
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25527285
+    description: "All versions (resolves to the latest)"
+  - type: doi
+    value: 10.5281/zenodo.25527286
+    description: "Version 3.12.0, evaluated in the MSc thesis (git tag thesis-freeze)"
+repository-code: "https://github.com/RichGod93/bffgen"
+license: MIT
+keywords:
+  - backend-for-frontend
+  - BFF
+  - microservices
+  - code generation
+  - scaffolding
+  - Node.js

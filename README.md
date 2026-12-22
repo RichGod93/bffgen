@@ -6,9 +6,10 @@
 [![npm](https://img.shields.io/npm/v/bffgen.svg)](https://www.npmjs.com/package/bffgen)
 [![Release](https://img.shields.io/github/v/release/RichGod93/bffgen)](https://github.com/RichGod93/bffgen/releases/latest)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/RichGod93/bffgen)](https://go.dev/)
-[![Node Version](https://img.shields.io/badge/Node-18+-green.svg)](https://nodejs.org/)
+[![Node Version](https://img.shields.io/badge/Node-22.20+-green.svg)](https://nodejs.org/)
 [![Python Version](https://img.shields.io/badge/Python-3.10+-orange.svg)](https://python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25527285.svg)](https://doi.org/10.5281/zenodo.25527285)
 [![Python Support](https://img.shields.io/badge/Python-FastAPI-blue.svg)](https://github.com/RichGod93/bffgen)
 
 ---
@@ -768,6 +769,13 @@ bffgen add-infra --all
 5. Open Pull Request
 
 ---
+
+## 📖 Citing bffgen
+
+bffgen is archived on Zenodo: [10.5281/zenodo.25527285](https://doi.org/10.5281/zenodo.25527285)
+(all versions). Version 3.12.0, the one evaluated in the author's MSc thesis, is
+[10.5281/zenodo.25527286](https://doi.org/10.5281/zenodo.25527286) (git tag `thesis-freeze`).
+GitHub's "Cite this repository" button uses [CITATION.cff](CITATION.cff).
 
 ## 📄 License
 
