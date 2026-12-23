@@ -34,6 +34,7 @@ uplinks:
 packages:
   '@bffgen/*': { access: \$all, publish: \$all }
   'bffgen': { access: \$all, publish: \$all }
+  'create-bff': { access: \$all, publish: \$all }
   '**': { access: \$all, proxy: npmjs }
 listen: 127.0.0.1:$port
 log: { type: stdout, format: pretty, level: error }
@@ -46,7 +47,7 @@ for _ in $(seq 1 60); do curl -fs "$registry/-/ping" >/dev/null 2>&1 && break; s
 curl -fs "$registry/-/ping" >/dev/null || { cat "$work/registry/verdaccio.log"; exit 1; }
 
 printf '//127.0.0.1:%s/:_authToken="local-test"\n' "$port" > "$work/npmrc"
-for dir in "$work"/pkgs/*/ "$root/npm/"; do
+for dir in "$work"/pkgs/*/ "$root/npm/" "$root/npm/create-bff/"; do
   (cd "$dir" && npm publish --userconfig "$work/npmrc" --registry "$registry" >/dev/null 2>&1) ||
     { echo "could not publish $dir to the local registry (is port $port already in use?)"; exit 1; }
 done
@@ -79,5 +80,13 @@ check "yarn 4 add (Plug'n'Play)" corepack yarn@4 bffgen --version
 cd "$work"
 check "npx" npx --yes --registry "$registry" "bffgen@$version" --version
 check "pnpm dlx" pnpm --config.registry="$registry" dlx "bffgen@$version" --version
+
+# npm create bff: runs bffgen init in a fresh directory
+check "npm create bff --version" npm create --yes --registry "$registry" "bff@$version" -- --version
+mkdir -p "$work/create" && cd "$work/create"
+# --no-tui still asks on stdin: take every default
+run sh -c 'yes "" | head -n 50 | npm create --yes --registry "$1" "bff@$2" -- created --lang nodejs-express --no-tui --skip-install' _ "$registry" "$version"
+if [ -f created/bffgen.config.json ] && [ -f created/package.json ]; then echo "ok   npm create bff (project generated)"
+else echo "FAIL npm create bff: no project generated"; fail=1; fi
 
 exit "$fail"

@@ -5,15 +5,17 @@ on:
     branches: [master]
   pull_request:
     branches: [master, "release/**"]
+  # started by update-deps.yml on its deps/versions-* branch (its pull request cannot trigger CI)
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   # Pull requests to master must come from release/vX.Y.Z with the version set everywhere;
-  # merging one publishes that release (docs/RELEASING.md). Dependabot PRs are exempt.
+  # merging one publishes that release (docs/RELEASING.md). Dependabot and update-deps PRs are exempt.
   release-branch:
-    if: github.event_name == 'pull_request' && github.base_ref == 'master' && !startsWith(github.head_ref, 'dependabot/')
+    if: github.event_name == 'pull_request' && github.base_ref == 'master' && !startsWith(github.head_ref, 'dependabot/') && !startsWith(github.head_ref, 'deps/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

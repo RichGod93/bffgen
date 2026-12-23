@@ -203,13 +203,14 @@ jobs:
         with:
           node-version: 24
 
-      # The registry shows new versions a few minutes apart, and pnpm/Yarn resolve every platform
-      # package (optionalDependencies), so wait until all seven packages are visible
+      # The registry shows new versions minutes apart (v3.13.0: one platform package after ~13 min),
+      # and pnpm/Yarn resolve every platform package (optionalDependencies), so wait up to 30 min
+      # until all seven packages are visible
       - name: Wait until all npm packages of <version> are visible
         shell: bash
         run: |
           pkgs="bffgen @bffgen/darwin-arm64 @bffgen/darwin-x64 @bffgen/linux-arm64 @bffgen/linux-x64 @bffgen/win32-arm64 @bffgen/win32-x64"
-          for attempt in $(seq 1 40); do
+          for attempt in $(seq 1 120); do
             missing=""
             for p in $pkgs; do
               [ "$(npm view "$p@$VERSION" version 2>/dev/null)" = "$VERSION" ] || missing="$missing $p"
@@ -227,6 +228,18 @@ jobs:
             echo "attempt $attempt: $out"; sleep 20
           done
           exit 1
+
+      # Skipped until create-bff has had its first (manual) publish
+      - name: npm create bff@<version> -- --version
+        shell: bash
+        run: |
+          npm view create-bff name >/dev/null 2>&1 || { echo "::notice::create-bff is not on npm yet; skipped"; exit 0; }
+          for attempt in $(seq 1 60); do
+            [ "$(npm view "create-bff@$VERSION" version 2>/dev/null)" = "$VERSION" ] && break
+            echo "attempt $attempt: create-bff@$VERSION not visible yet"; sleep 15
+          done
+          out="$(npm create --yes "bff@$VERSION" -- --version 2>&1)"; echo "$out"
+          grep -q "bffgen version v$VERSION" <<<"$out"
 
       - name: pnpm dlx and yarn dlx bffgen@<version> --version
         shell: bash

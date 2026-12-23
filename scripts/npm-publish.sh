@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Publish bffgen X.Y.Z to npm: the six @bffgen/<os>-<arch> packages, then bffgen itself.
+# Publish bffgen X.Y.Z to npm: the six @bffgen/<os>-<arch> packages, bffgen itself, then
+# create-bff (`npm create bff`), which depends on bffgen.
 #
 #   scripts/npm-publish.sh 3.11.0               # from a checkout of tag v3.11.0
 #   NPM_PUBLISH_FLAGS=--provenance scripts/npm-publish.sh 3.11.0   # in CI
 #
 # The binaries are downloaded from the GitHub release v3.11.0 (which must be published) and
 # checked against its checksums.txt. Packages already on npm are skipped, so a failed run can be
-# repeated. bffgen goes last: its optional dependencies must exist before anyone installs it.
+# repeated. bffgen comes after the platform packages (its optional dependencies), create-bff after bffgen.
 set -euo pipefail
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -34,3 +35,11 @@ for dir in "$work"/pkgs/*/; do
   publish "$dir" "@bffgen/$(basename "$dir")"
 done
 publish "$root/npm" bffgen
+
+# npm only offers trusted publishing for packages that exist, so create-bff's first publish is by
+# hand (docs/RELEASING.md); until then CI skips it
+if [ -n "${CI:-}" ] && ! npm view create-bff name >/dev/null 2>&1; then
+  echo "::notice::create-bff is not on npm yet; publish it once by hand (docs/RELEASING.md, One-time setup)"
+else
+  publish "$root/npm/create-bff" create-bff
+fi

@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.14.0] - 2026-12-23
+
+### Added
+- `npm create bff my-bff` (also `pnpm create bff`, `yarn create bff`): new `create-bff` package that
+  runs `bffgen init`, asking for the project name when none is given. The package manager it was run
+  with is the project's default.
+- `bffgen update-deps --write` updates `internal/registry/versions.yaml` in a bffgen checkout (or
+  `--manifest <file>`), keeping its comments. Only updates within the current release line are
+  applied: same major (same minor for 0.x) for Node.js; Python keeps the range's upper bound. Major
+  updates are listed and applied only with `--major`. `--report <file>` writes the result as Markdown.
+- `update-deps` also checks the pnpm and Yarn releases written to generated projects.
+- Weekly workflow (`.github/workflows/update-deps.yml`): runs `update-deps --write`, opens a
+  `deps/versions-<date>` pull request and runs CI on it, so new versions are installed, linted,
+  tested and audited in fresh generated projects before they are merged.
+
+### Changed
+- Generated FastAPI projects require newer minimum versions (lower bounds raised to releases at
+  least 7 days old, upper bounds unchanged), e.g. FastAPI 0.168.1, Starlette 1.10.0, Uvicorn 0.58.0,
+  Pydantic 2.14.4.
+
+### Fixed
+- `update-deps` no longer suggests widening deliberately tight Python ranges (`httpx >=0.28,<0.29`
+  was suggested as `<1.0.0`), and never suggests a version older than the current pin.
+- Release workflow: the smoke test waits up to 30 minutes for npm to show all packages (the v3.13.0
+  run gave up after 10 while one platform package took about 13).
+
 ## [3.13.0] - 2026-12-23
 
 Generated Node.js BFFs use about a third less CPU per proxied request and up to half less per

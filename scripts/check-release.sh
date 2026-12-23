@@ -24,6 +24,8 @@ pkg_version="$(node -p 'require("./npm/package.json").version')"
 [ "$pkg_version" = "$version" ] || err "npm/package.json version is $pkg_version, expected $version"
 stale="$(node -p 'const p = require("./npm/package.json"); Object.entries(p.optionalDependencies || {}).filter(([, v]) => v !== p.version).map(([k, v]) => k + "@" + v).join(" ")')"
 [ -z "$stale" ] || err "npm/package.json optionalDependencies not at $version: $stale"
+create="$(node -p 'const p = require("./npm/create-bff/package.json"); p.version + " " + p.dependencies.bffgen')"
+[ "$create" = "$version $version" ] || err "npm/create-bff/package.json version and bffgen dependency are '$create', expected $version"
 
 for key in version bffgen_version; do
   got="$(sed -n "s/^  $key: \"\(.*\)\"/\1/p" internal/registry/versions.yaml | head -n 1)"

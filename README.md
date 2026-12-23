@@ -39,6 +39,9 @@ npm run dev
 With pnpm or Yarn: `pnpm dlx bffgen init …` / `yarn dlx bffgen init …`, or
 `--pkg-manager pnpm|yarn` (see [Package managers](#package-managers)).
 
+Or without installing anything: `npm create bff my-bff` (also `pnpm create bff`, `yarn create bff`)
+runs the interactive `bffgen init my-bff`.
+
 ### Node.js BFF (Fastify)
 
 ```bash

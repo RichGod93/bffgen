@@ -86,9 +86,18 @@ type pypiReleases struct {
 	} `json:"releases"`
 }
 
-// GetSettledVersionWithRange returns the range (see pythonRange) for the newest stable release of a
-// PyPI package that was uploaded at least minAge ago and is not yanked (see pickSettled).
+// GetSettledVersionWithRange returns the range (see pythonRange) for GetSettledVersion.
 func (c *PyPIClient) GetSettledVersionWithRange(packageName string, minAge time.Duration) (string, error) {
+	version, err := c.GetSettledVersion(packageName, minAge)
+	if err != nil {
+		return "", err
+	}
+	return pythonRange(version), nil
+}
+
+// GetSettledVersion returns the newest stable release of a PyPI package that was uploaded at
+// least minAge ago and is not yanked (see pickSettled).
+func (c *PyPIClient) GetSettledVersion(packageName string, minAge time.Duration) (string, error) {
 	url := fmt.Sprintf("%s/%s/json", c.baseURL, packageName)
 	resp, err := c.client.Get(url)
 	if err != nil {
@@ -121,7 +130,7 @@ func (c *PyPIClient) GetSettledVersionWithRange(packageName string, minAge time.
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", packageName, err)
 	}
-	return pythonRange(version), nil
+	return version, nil
 }
 
 // FetchAllVersions fetches latest versions for multiple packages concurrently

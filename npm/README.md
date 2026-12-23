@@ -14,6 +14,9 @@ listing your backend services.
 ## Quick start
 
 ```bash
+# Interactive: asks for language, framework, package manager, CORS and middleware
+npm create bff my-bff                              # or pnpm create bff / yarn create bff
+
 # Node.js (Express or Fastify), with npm, pnpm or Yarn
 npx bffgen init my-bff --lang nodejs-express      # or --lang nodejs-fastify
 cd my-bff && npm run dev

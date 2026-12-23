@@ -13,6 +13,7 @@ release/v3.6.0  ──PR──▶  master  ──▶  tag v3.6.0 + GitHub releas
 | `master` | Released code only. Every merge into it is a release. |
 | `release/vX.Y.Z` | All work for the next release, `X.Y.Z` being the version it will publish. One branch per release; delete it after merging (the merge does this). |
 | `dependabot/*` | Automated dependency PRs. Exempt from the naming check; they ship with the next release. |
+| `deps/versions-<date>` | Weekly update of the versions pinned for generated projects (`update-deps.yml`). Exempt from the naming check; they ship with the next release. |
 
 Pick the version with [Semantic Versioning](https://semver.org/): a **patch** (`3.5.1`) for fixes,
 including dependency and security updates in generated projects; a **minor** (`3.6.0`) for new
@@ -81,14 +82,36 @@ releasing the next patch version.
   packages only).
 - **First publish of the platform packages is by hand** (`scripts/npm-publish.sh X.Y.Z`, see below):
   npm only offers trusted publishing for packages that already exist.
+- **`create-bff`** (`npm create bff`, package in `npm/create-bff/`): the first publish is by hand, from
+  the release tag, after `bffgen` of that version is on npm: `git switch --detach vX.Y.Z && (cd npm/create-bff
+  && npm publish --access public)`. Then add it to trusted publishing like the others (below). Until it
+  exists on npm, the release workflow skips it.
 - **npm trusted publishing** (optional; until it's set up, publish by hand): on npmjs.com, for
-  `bffgen` **and each of the six `@bffgen/*` packages**, open *Settings* → *Trusted publishing* →
+  `bffgen`, `create-bff` **and each of the six `@bffgen/*` packages**, open *Settings* → *Trusted publishing* →
   GitHub Actions, repository `RichGod93/bffgen`, workflow `release.yml`. Then set the repository variable
   `NPM_TRUSTED_PUBLISHING` to `true` (*Settings → Secrets and variables → Actions → Variables*).
   The workflow never uses a long-lived npm token. While the variable is unset, the run summary
   shows the manual publish commands.
 - **GitHub**: enable *Settings → General → Automatically delete head branches*, so merged release
   branches disappear.
+- **GitHub**: enable *Settings → Actions → General → Workflow permissions → Allow GitHub Actions to
+  create and approve pull requests*, so the weekly `update-deps.yml` can open its pull request. Without
+  it the workflow pushes the `deps/versions-<date>` branch and links it in the run summary.
+
+## Dependency versions of generated projects
+
+`internal/registry/versions.yaml` pins every dependency of generated projects (exact versions for
+Node.js, ranges for Python). Every Monday `update-deps.yml` runs `bffgen update-deps --write`, which
+raises them to the newest releases at least 7 days old, within each release line: same major (same
+minor for 0.x) for Node.js, same upper bound for Python. CI then runs on the branch: the generated-projects
+jobs install, lint, test and audit fresh projects with the new versions. Major updates are listed in
+the pull request but not applied; upgrade them by hand on a release branch (`bffgen update-deps --write
+--major` applies them all) and check the templates. Run the same locally from a checkout:
+
+```bash
+go run ./cmd/bffgen update-deps            # report only
+go run ./cmd/bffgen update-deps --write    # update versions.yaml
+```
 
 ## Publishing to npm by hand
 
