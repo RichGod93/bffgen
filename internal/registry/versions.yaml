@@ -87,8 +87,8 @@ nodejs-fastify:
 # Node.js Apollo GraphQL Runtime
 nodejs-apollo:
   # Core GraphQL
-  graphql: "16.15.0"
-  "@apollo/server": "4.13.0"
+  graphql: "17.1.0"
+  "@apollo/server": "6.0.0"
   "@apollo/gateway": "2.14.5"
   
   # Utilities

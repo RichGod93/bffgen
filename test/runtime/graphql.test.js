@@ -1,0 +1,209 @@
+// Tests for the Node.js GraphQL runtime: src/utils/graphql.js and request() in src/utils/upstream.js,
+// run inside a generated project (APP_DIR) through Apollo Server. run.sh prepares the project.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+
+const appDir = path.resolve(process.env.APP_DIR || 'app');
+const appRequire = createRequire(path.join(appDir, 'package.json'));
+const { ApolloServer } = appRequire('@apollo/server');
+const { createUpstream, request } = appRequire('./src/utils/upstream');
+const { JSONScalar, createContext, endpointResolver } = appRequire('./src/utils/graphql');
+
+let calls = 0;
+const backend = http.createServer((req, res) => {
+  calls++;
+  const url = new URL(req.url, 'http://backend');
+  const json = (status, body) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  let body = '';
+  req.on('data', chunk => { body += chunk; });
+  req.on('end', () => {
+    if (url.pathname === '/slow') {
+      setTimeout(() => json(200, { late: true }), 500);
+    } else if (url.pathname === '/boom') {
+      res.writeHead(500, { 'content-type': 'text/plain' });
+      res.end('stack trace with secrets');
+    } else if (url.pathname === '/users/404') {
+      json(404, { error: 'no such user' });
+    } else if (url.pathname === '/text') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('hello');
+    } else if (url.pathname === '/empty') {
+      res.writeHead(204);
+      res.end();
+    } else if (req.method === 'POST' && url.pathname === '/users') {
+      json(201, { created: JSON.parse(body), contentType: req.headers['content-type'] });
+    } else if (url.pathname.startsWith('/users/')) {
+      json(200, {
+        id: decodeURIComponent(url.pathname.slice('/users/'.length)),
+        query: url.search,
+        auth: req.headers.authorization || null,
+        requestId: req.headers['x-request-id'] || null,
+        accept: req.headers.accept,
+        ifNoneMatch: req.headers['if-none-match'] || null
+      });
+    } else {
+      json(404, { error: 'unknown route' });
+    }
+  });
+});
+
+const typeDefs = `#graphql
+  scalar JSON
+  type Query {
+    user(id: ID!, query: JSON): JSON
+    missing: JSON
+    slow: JSON
+    boom: JSON
+    down: JSON
+    text: JSON
+    empty: JSON
+    echo(value: JSON): JSON
+  }
+  type Mutation {
+    createUser(input: JSON): JSON
+  }
+`;
+
+let server;
+let base;
+let breakerUpstream;
+const req = { headers: { authorization: 'Bearer t0ken', 'x-request-id': 'req-1', 'if-none-match': '"abc"' } };
+const run = async (query, variables) => {
+  const response = await server.executeOperation({ query, variables }, { contextValue: createContext(req) });
+  assert.equal(response.body.kind, 'single');
+  return response.body.singleResult;
+};
+const codeOf = result => result.errors && result.errors[0].extensions.code;
+
+test.before(async () => {
+  await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${backend.address().port}`;
+  const users = createUpstream('users', {
+    envKey: 'TEST_USERS', baseURL: base, timeout: 200, retries: 0,
+    circuitBreaker: { enabled: false }
+  });
+  const down = createUpstream('down', {
+    envKey: 'TEST_DOWN', baseURL: 'http://127.0.0.1:9', timeout: 200, retries: 0,
+    circuitBreaker: { enabled: false }
+  });
+  breakerUpstream = createUpstream('flaky', {
+    envKey: 'TEST_FLAKY', baseURL: base, timeout: 200, retries: 0,
+    circuitBreaker: { enabled: true, failureThreshold: 1, resetTimeout: 60000 }
+  });
+  server = new ApolloServer({
+    typeDefs,
+    resolvers: {
+      JSON: JSONScalar,
+      Query: {
+        user: endpointResolver(users, { method: 'GET', path: '/users/:id' }, { params: ['id'] }),
+        missing: endpointResolver(users, { method: 'GET', path: '/users/404' }),
+        slow: endpointResolver(users, { method: 'GET', path: '/slow' }),
+        boom: endpointResolver(breakerUpstream, { method: 'GET', path: '/boom' }),
+        down: endpointResolver(down, { method: 'GET', path: '/anything' }),
+        text: endpointResolver(users, { method: 'GET', path: '/text' }),
+        empty: endpointResolver(users, { method: 'GET', path: '/empty' }),
+        echo: (parent, args) => args.value
+      },
+      Mutation: {
+        createUser: endpointResolver(users, { method: 'POST', path: '/users' })
+      }
+    }
+  });
+  await server.start();
+});
+
+test.after(async () => {
+  await server.stop();
+  await new Promise(resolve => backend.close(resolve));
+});
+
+test('path param, query object and forwarded headers', async () => {
+  const result = await run('{ user(id: "a b", query: {limit: 5, tag: ["x", "y"], skip: null}) }');
+  assert.equal(result.errors, undefined);
+  assert.deepEqual(result.data.user, {
+    id: 'a b', query: '?limit=5&tag=x&tag=y', auth: 'Bearer t0ken', requestId: 'req-1',
+    accept: 'application/json', ifNoneMatch: null
+  });
+});
+
+test('identical GET calls in one request are made once', async () => {
+  const before = calls;
+  const result = await run('{ a: user(id: "1") b: user(id: "1") c: user(id: "2") }');
+  assert.equal(result.errors, undefined);
+  assert.equal(result.data.a.id, '1');
+  assert.equal(result.data.b.id, '1');
+  assert.equal(calls - before, 2);
+});
+
+test('mutation sends input as JSON', async () => {
+  const result = await run('mutation($input: JSON) { createUser(input: $input) }', { input: { name: 'Ada' } });
+  assert.equal(result.errors, undefined);
+  assert.deepEqual(result.data.createUser, { created: { name: 'Ada' }, contentType: 'application/json' });
+});
+
+test('JSON literals and variables', async () => {
+  const result = await run('{ echo(value: {a: [1, 2.5, true, null, "x"], b: SOME_ENUM}) }');
+  assert.equal(result.errors, undefined);
+  assert.deepEqual(result.data.echo, { a: [1, 2.5, true, null, 'x'], b: 'SOME_ENUM' });
+  const viaVariable = await run('query($v: JSON) { echo(value: $v) }', { v: { nested: { list: [1] } } });
+  assert.deepEqual(viaVariable.data.echo, { nested: { list: [1] } });
+});
+
+test('text and empty bodies', async () => {
+  const result = await run('{ text empty }');
+  assert.equal(result.errors, undefined);
+  assert.equal(result.data.text, 'hello');
+  assert.equal(result.data.empty, null);
+});
+
+test('backend 4xx: UPSTREAM_CLIENT_ERROR with status and body, other fields unaffected', async () => {
+  const result = await run('{ missing user(id: "7") }');
+  assert.equal(result.data.missing, null);
+  assert.equal(result.data.user.id, '7');
+  assert.equal(result.errors.length, 1);
+  assert.deepEqual(result.errors[0].path, ['missing']);
+  const { code, service, upstreamStatus, upstreamBody } = result.errors[0].extensions;
+  assert.deepEqual({ code, service, upstreamStatus, upstreamBody },
+    { code: 'UPSTREAM_CLIENT_ERROR', service: 'users', upstreamStatus: 404, upstreamBody: { error: 'no such user' } });
+});
+
+test('timeout: UPSTREAM_TIMEOUT', async () => {
+  const result = await run('{ slow }');
+  assert.equal(result.data.slow, null);
+  assert.equal(codeOf(result), 'UPSTREAM_TIMEOUT');
+  assert.equal(result.errors[0].extensions.service, 'users');
+});
+
+test('unreachable: UPSTREAM_UNAVAILABLE', async () => {
+  const result = await run('{ down }');
+  assert.equal(result.data.down, null);
+  assert.equal(codeOf(result), 'UPSTREAM_UNAVAILABLE');
+});
+
+test('5xx: UPSTREAM_ERROR without the backend body, then CIRCUIT_OPEN with retryAfter', async () => {
+  const first = await run('{ boom }');
+  assert.equal(codeOf(first), 'UPSTREAM_ERROR');
+  assert.ok(!JSON.stringify(first).includes('secrets'), 'backend 5xx body must not reach the client');
+  const second = await run('{ boom }');
+  assert.equal(codeOf(second), 'CIRCUIT_OPEN');
+  assert.equal(second.errors[0].extensions.service, 'flaky');
+  assert.ok(second.errors[0].extensions.retryAfter >= 1);
+});
+
+test('request(): resolves below 500, rejects with the runtime errors', async () => {
+  const users = createUpstream('users');
+  const ok = await request(users, { method: 'get', path: '/users/:id' }, { params: { id: '9' }, query: { a: 1 } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.query, '?a=1');
+  const notFound = await request(users, { method: 'GET', path: '/users/404' });
+  assert.deepEqual(notFound, { status: 404, data: { error: 'no such user' } });
+  await assert.rejects(request(users, { method: 'GET', path: '/slow' }), { code: 'UPSTREAM_TIMEOUT' });
+  await assert.rejects(request(users, { method: 'GET', path: '/users/:id' }), /Missing path parameter "id"/);
+  await assert.rejects(request(users, { method: 'GET', path: '/x' }, { query: { a: { b: 1 } } }), TypeError);
+});

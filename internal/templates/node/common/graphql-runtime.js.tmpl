@@ -1,0 +1,167 @@
+/**
+ * GraphQL runtime for generated resolvers
+ * Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+ * bffgen ships a newer version and keeps your previous copy as graphql.js.bak.
+ *
+ * src/graphql/resolvers.generated.js builds its resolvers from:
+ *   JSONScalar                          the JSON scalar used by generated fields
+ *   createContext(req)                  per-request context: forwarded headers and a call cache
+ *   endpointResolver(upstream, route)   a resolver that calls one backend endpoint
+ *
+ * Backends are called through request() in src/utils/upstream.js, so every field gets the
+ * backend's timeout, retries and circuit breaker. Within one GraphQL request, identical GET calls
+ * (same backend, path and query) are made once and shared.
+ *
+ * A failing backend call makes its field null and adds an error whose extensions carry the same
+ * code as the REST routes, plus the backend name as `service`:
+ *   UPSTREAM_TIMEOUT       no response within the timeout                (REST: 504)
+ *   UPSTREAM_UNAVAILABLE   backend unreachable                           (REST: 503)
+ *   CIRCUIT_OPEN           circuit open; `retryAfter` gives the seconds  (REST: 503 + Retry-After)
+ *   UPSTREAM_ERROR         backend answered 5xx or invalid JSON          (REST: 502)
+ *   UPSTREAM_CLIENT_ERROR  backend answered 4xx; `upstreamStatus` and the parsed `upstreamBody`
+ *                          are included                                  (REST: passed through)
+ * Backend 5xx bodies are never passed on.
+ */
+
+const { GraphQLError, GraphQLScalarType, Kind } = require('graphql');
+const { UpstreamError } = require('../services/httpClient');
+const { CircuitOpenError } = require('./circuit-breaker');
+const { request, requestHeaders } = require('./upstream');
+
+/**
+ * Value of a constant GraphQL literal (variables are already replaced during execution)
+ */
+function literalValue(ast) {
+  switch (ast.kind) {
+    case Kind.STRING:
+    case Kind.ENUM:
+      return ast.value;
+    case Kind.INT:
+      return Number.parseInt(ast.value, 10);
+    case Kind.FLOAT:
+      return Number.parseFloat(ast.value);
+    case Kind.BOOLEAN:
+      return ast.value;
+    case Kind.NULL:
+      return null;
+    case Kind.LIST:
+      return ast.values.map(literalValue);
+    case Kind.OBJECT:
+      return Object.fromEntries(ast.fields.map(field => [field.name.value, literalValue(field.value)]));
+    default:
+      throw new TypeError(`JSON cannot represent a ${ast.kind} literal`);
+  }
+}
+
+const JSONScalar = new GraphQLScalarType({
+  name: 'JSON',
+  description: 'Any JSON value: a parsed backend response, or an argument passed on to a backend.',
+  coerceOutputValue: value => value,
+  coerceInputValue: value => value,
+  coerceInputLiteral: literalValue
+});
+
+/**
+ * Context for one GraphQL request (Express request)
+ */
+function createContext(req) {
+  return {
+    headers: requestHeaders(req),
+    calls: new Map()
+  };
+}
+
+/**
+ * GraphQL error for a failed backend call, or the error itself if it is not one of the runtime's
+ */
+function toGraphQLError(error) {
+  if (error instanceof CircuitOpenError) {
+    return new GraphQLError(error.message, {
+      cause: error,
+      extensions: {
+        code: error.code,
+        service: error.service,
+        retryAfter: Math.max(1, Math.ceil(error.retryAfterMs / 1000))
+      }
+    });
+  }
+  if (error instanceof UpstreamError) {
+    return new GraphQLError(error.message, {
+      cause: error,
+      extensions: { code: error.code, service: error.service }
+    });
+  }
+  return error;
+}
+
+/**
+ * GraphQL error for a backend's 4xx answer
+ */
+function clientError(upstream, route, { status, data }) {
+  return new GraphQLError(`${upstream.name} answered ${status} for ${route.method} ${route.path}`, {
+    extensions: {
+      code: 'UPSTREAM_CLIENT_ERROR',
+      service: upstream.name,
+      upstreamStatus: status,
+      upstreamBody: data
+    }
+  });
+}
+
+/**
+ * Call a backend endpoint for a field. GET calls are shared within the request.
+ * Resolves to the parsed body; rejects with a GraphQLError.
+ */
+async function callEndpoint(upstream, route, input, context) {
+  const method = route.method.toUpperCase();
+  const call = () => request(upstream, route, { ...input, headers: context.headers });
+  let pending;
+  if (method === 'GET' && context.calls) {
+    const key = JSON.stringify([upstream.name, route.path, input.params, input.query]);
+    if (!context.calls.has(key)) {
+      context.calls.set(key, call());
+    }
+    pending = context.calls.get(key);
+  } else {
+    pending = call();
+  }
+
+  let result;
+  try {
+    result = await pending;
+  } catch (error) {
+    throw toGraphQLError(error);
+  }
+  if (result.status >= 400) {
+    throw clientError(upstream, route, result);
+  }
+  return result.data;
+}
+
+/**
+ * Resolver for a field backed by one endpoint.
+ * @param {Upstream} upstream - from createUpstream()
+ * @param {Object} route - { method, path } of the backend endpoint; path may contain :params
+ * @param {Object} [options]
+ * @param {string[]} [options.params] - names of the path params, read from the field's arguments
+ *
+ * Field arguments: one per path param, `query` (JSON object, sent as the query string) and, for
+ * methods other than GET and HEAD, `input` (sent as the JSON body).
+ */
+function endpointResolver(upstream, route, { params = [] } = {}) {
+  return (parent, args, context) => {
+    const input = {
+      params: Object.fromEntries(params.map(name => [name, args[name]])),
+      query: args.query,
+      body: args.input
+    };
+    return callEndpoint(upstream, route, input, context);
+  };
+}
+
+module.exports = {
+  JSONScalar,
+  createContext,
+  endpointResolver,
+  toGraphQLError
+};

@@ -32,7 +32,7 @@ type runtimeFile struct {
 
 // nodeRuntimeFiles are written by init and kept current by generate
 var nodeRuntimeFiles = []runtimeFile{
-	{template: "upstream.js.tmpl", version: 3, path: filepath.Join("src", "utils", "upstream.js")},
+	{template: "upstream.js.tmpl", version: 4, path: filepath.Join("src", "utils", "upstream.js")},
 	{template: "service-base.js.tmpl", version: 2, path: filepath.Join("src", "services", "httpClient.js")},
 	{template: "circuit-breaker.js.tmpl", version: 1, path: filepath.Join("src", "utils", "circuit-breaker.js")},
 	{template: "authorize.js.tmpl", version: 1, path: filepath.Join("src", "middleware", "authorize.js"), userIfUnmarked: true},

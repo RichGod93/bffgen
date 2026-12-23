@@ -1,11 +1,13 @@
 /**
  * Upstream proxy runtime
- * Managed by bffgen (bffgen:runtime 3). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 4). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as upstream.js.bak.
  *
  * Generated routes call createUpstream(...).proxy(req, res, route) to forward a
  * request to a backend service, and aggregate(req, res, sources) to combine several backend
  * responses into one. Works with Express (req, res) and Fastify (request, reply).
+ * request(upstream, route, input) calls a backend and returns its answer instead of sending it,
+ * for code that builds its own response (the GraphQL resolvers in src/utils/graphql.js).
  *
  * Each backend gets one HttpClient (per-attempt timeout, retries for idempotent methods)
  * and one CircuitBreaker, shared by all of its routes. Settings come from bffgen.config.json
@@ -118,6 +120,33 @@ function requestBody(req, headers) {
   }
   headers['content-type'] = 'application/json';
   return JSON.stringify(body);
+}
+
+/**
+ * Query string ('?a=1&b=2', or '') built from an object. Array values repeat the key; null and
+ * undefined values are left out; keys keep their order.
+ */
+function queryStringFrom(query) {
+  if (query === undefined || query === null) {
+    return '';
+  }
+  if (typeof query !== 'object' || Array.isArray(query)) {
+    throw new TypeError('query must be an object of strings, numbers or booleans');
+  }
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item === undefined || item === null) {
+        continue;
+      }
+      if (typeof item === 'object') {
+        throw new TypeError(`query parameter "${key}" must be a string, number or boolean`);
+      }
+      search.append(key, String(item));
+    }
+  }
+  const text = search.toString();
+  return text ? `?${text}` : '';
 }
 
 /**
@@ -252,6 +281,64 @@ function parseBody({ status, headers, body }, service) {
 }
 
 /**
+ * Parse a backend's 4xx body: JSON when it parses, otherwise text; empty bodies are null.
+ */
+function parseClientErrorBody(response, service) {
+  try {
+    return parseBody(response, service);
+  } catch {
+    return response.body.toString('utf8');
+  }
+}
+
+/**
+ * Call a backend and return its answer instead of sending it.
+ * Resolves to { status, data } for any status below 500, where data is the parsed body (JSON,
+ * text, or null when empty). Rejects like a proxied route fails: UpstreamError
+ * (UPSTREAM_TIMEOUT, UPSTREAM_UNAVAILABLE, UPSTREAM_ERROR for 5xx or invalid JSON) or
+ * CircuitOpenError.
+ * Conditional request headers are not sent (the answer may be combined with others), and the
+ * backend is asked for JSON.
+ * @param {Upstream} upstream - from createUpstream()
+ * @param {Object} route - { method, path } of the backend endpoint; path may contain :params
+ * @param {Object} [input]
+ * @param {Object} [input.params] - values for the :params in route.path
+ * @param {Object} [input.query] - query parameters: strings, numbers, booleans, or arrays of them
+ * @param {*} [input.body] - sent as JSON; ignored for GET and HEAD
+ * @param {Object} [input.headers] - headers to forward, e.g. requestHeaders(req)
+ */
+async function request(upstream, route, { params, query, body, headers = {} } = {}) {
+  const method = route.method.toUpperCase();
+  const path = buildPath(route.path, params) + queryStringFrom(query);
+  const sent = { ...headers };
+  for (const name of CONDITIONAL_REQUEST_HEADERS) {
+    delete sent[name];
+  }
+  sent.accept = 'application/json';
+  let payload;
+  if (body !== undefined && body !== null && method !== 'GET' && method !== 'HEAD') {
+    sent['content-type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+
+  let response;
+  try {
+    response = await upstream.send(path, { method, headers: sent, body: payload });
+  } catch (error) {
+    if (error instanceof UpstreamError || error instanceof CircuitOpenError) {
+      const log = error instanceof CircuitOpenError ? logger.debug : logger.warn;
+      log.call(logger, `${method} ${upstream.name}${path} failed: ${error.code} (${error.message})`);
+    }
+    throw error;
+  }
+  if (response.status >= 400) {
+    logger.warn(`${method} ${upstream.name}${path} answered ${response.status}`);
+    return { status: response.status, data: parseClientErrorBody(response, upstream.name) };
+  }
+  return { status: response.status, data: parseBody(response, upstream.name) };
+}
+
+/**
  * Call one aggregate source. Resolves to { data } on success, { response } for a 4xx answer,
  * or { error } (UpstreamError or CircuitOpenError) for a failure.
  */
@@ -324,6 +411,9 @@ function createUpstream(name, options) {
 module.exports = {
   createUpstream,
   aggregate,
+  request,
+  requestHeaders,
   buildPath,
-  queryStringOf
+  queryStringOf,
+  queryStringFrom
 };
