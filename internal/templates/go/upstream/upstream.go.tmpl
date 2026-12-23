@@ -1,0 +1,484 @@
+// Package upstream forwards requests to backend services.
+// Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+// bffgen ships a newer version and keeps your previous copy as upstream.go.bak.
+//
+// Generated routes call New(...).Proxy(method, path, param) to forward a request to a backend.
+// Each backend gets one Upstream, shared by all of its routes: one HTTP connection pool, a
+// per-attempt timeout, retries for idempotent methods and one circuit breaker (breaker.go).
+// Settings come from bff.config.yaml and can be overridden per backend with environment
+// variables, e.g. for USERS:
+//
+//	USERS_URL                       base URL
+//	USERS_TIMEOUT                   per-attempt timeout in ms
+//	USERS_RETRIES                   extra attempts for GET/HEAD/OPTIONS
+//	USERS_CIRCUIT_FAILURE_THRESHOLD consecutive failures that open the circuit
+//	USERS_CIRCUIT_RESET_TIMEOUT     ms the circuit stays open before a trial request
+//
+// Backend responses below 500 are passed through unchanged (redirects are not followed).
+// Failures are answered as:
+//
+//	504 Gateway Timeout      UPSTREAM_TIMEOUT      no response within the timeout
+//	503 Service Unavailable  UPSTREAM_UNAVAILABLE  backend unreachable
+//	503 Service Unavailable  CIRCUIT_OPEN          circuit open; Retry-After gives the seconds left
+//	502 Bad Gateway          UPSTREAM_ERROR        backend returned 5xx (its body is not passed on)
+//
+// with the JSON body {"error", "message", "code", "service"}.
+//
+// Only the standard library is used.
+package upstream
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Error codes, as sent in the "code" field of an error response.
+const (
+	CodeTimeout     = "UPSTREAM_TIMEOUT"
+	CodeUnavailable = "UPSTREAM_UNAVAILABLE"
+	CodeError       = "UPSTREAM_ERROR"
+	CodeCircuitOpen = "CIRCUIT_OPEN"
+)
+
+// Defaults for zero Options fields.
+const (
+	DefaultTimeout          = 10 * time.Second
+	DefaultFailureThreshold = 5
+	DefaultResetTimeout     = 30 * time.Second
+	DefaultRetryDelay       = 100 * time.Millisecond
+)
+
+// MaxRequestBody is the largest request body Proxy forwards; larger ones are answered with
+// 413 Content Too Large.
+var MaxRequestBody int64 = 5 << 20
+
+// Request headers passed on to backends. Hop-by-hop headers, cookies and the host header are
+// never forwarded. Content-Type is forwarded with a body.
+var forwardedRequestHeaders = []string{
+	"Accept",
+	"Accept-Language",
+	"Authorization",
+	"If-Modified-Since",
+	"If-None-Match",
+}
+
+// Backend response headers passed back to clients. Content-Length is set from the body, which
+// the HTTP client has already decoded, so Content-Encoding is not passed back either.
+var forwardedResponseHeaders = []string{
+	"Cache-Control",
+	"Content-Type",
+	"Etag",
+	"Last-Modified",
+	"Location",
+}
+
+var statusByCode = map[string]int{
+	CodeTimeout:     http.StatusGatewayTimeout,
+	CodeUnavailable: http.StatusServiceUnavailable,
+	CodeCircuitOpen: http.StatusServiceUnavailable,
+	CodeError:       http.StatusBadGateway,
+}
+
+// Error is a failed backend call: a timeout, an unreachable backend, a 5xx answer, or a call
+// refused by an open circuit.
+type Error struct {
+	Code           string        // one of the Code constants
+	Service        string        // backend name
+	Message        string        // human-readable description, sent to the client
+	UpstreamStatus int           // the backend's status for CodeError, else 0
+	RetryAfter     time.Duration // time until the next trial request, for CodeCircuitOpen
+	Err            error         // underlying error, if any
+}
+
+func (e *Error) Error() string {
+	if e.Err != nil {
+		return e.Code + ": " + e.Message + ": " + e.Err.Error()
+	}
+	return e.Code + ": " + e.Message
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// Status is the HTTP status the BFF answers with: 502, 503 or 504.
+func (e *Error) Status() int {
+	if status, ok := statusByCode[e.Code]; ok {
+		return status
+	}
+	return http.StatusBadGateway
+}
+
+// BreakerOptions configures the circuit breaker of a backend.
+type BreakerOptions struct {
+	Enabled          bool
+	FailureThreshold int           // consecutive failures that open the circuit (0: 5)
+	ResetTimeout     time.Duration // time the circuit stays open (0: 30s)
+}
+
+// Options configures an Upstream. Environment variables named after EnvKey override them.
+type Options struct {
+	EnvKey     string        // prefix of the environment variables, e.g. USERS
+	BaseURL    string        // default base URL; paths are appended to it
+	Timeout    time.Duration // per attempt, covering the body as well as the headers (0: 10s)
+	Retries    int           // extra attempts for GET, HEAD and OPTIONS
+	RetryDelay time.Duration // backoff before the first retry, doubled per retry (0: 100ms)
+	Breaker    BreakerOptions
+}
+
+// Response is a backend's answer with a status below 500.
+type Response struct {
+	Status int
+	Header http.Header
+	Body   []byte // decoded if the backend compressed it
+}
+
+// Upstream is one backend service. It is safe for concurrent use.
+type Upstream struct {
+	name       string
+	baseURL    string
+	timeout    time.Duration
+	retries    int
+	retryDelay time.Duration
+	client     *http.Client
+	breaker    *Breaker // nil when disabled
+}
+
+// New returns the Upstream for a backend, with opts overridden by the environment.
+func New(name string, opts Options) *Upstream {
+	key := opts.EnvKey
+	baseURL := opts.BaseURL
+	if v := os.Getenv(key + "_URL"); key != "" && v != "" {
+		baseURL = v
+	}
+	timeout := envMillis(key, "_TIMEOUT", opts.Timeout)
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	retryDelay := opts.RetryDelay
+	if retryDelay <= 0 {
+		retryDelay = DefaultRetryDelay
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// one pool per backend; Go's default of 2 idle connections per host is too few for a BFF
+	transport.MaxIdleConns = 256
+	transport.MaxIdleConnsPerHost = 256
+
+	u := &Upstream{
+		name:       name,
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		timeout:    timeout,
+		retries:    max(0, envInt(key, "_RETRIES", opts.Retries)),
+		retryDelay: retryDelay,
+		client: &http.Client{
+			Transport: transport,
+			// redirects are the client's to follow
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+	if opts.Breaker.Enabled {
+		u.breaker = NewBreaker(name,
+			envInt(key, "_CIRCUIT_FAILURE_THRESHOLD", opts.Breaker.FailureThreshold),
+			envMillis(key, "_CIRCUIT_RESET_TIMEOUT", opts.Breaker.ResetTimeout))
+	}
+	return u
+}
+
+// Name returns the backend name.
+func (u *Upstream) Name() string { return u.name }
+
+// BaseURL returns the base URL in use, after environment overrides.
+func (u *Upstream) BaseURL() string { return u.baseURL }
+
+// Breaker returns the circuit breaker, or nil when it is disabled.
+func (u *Upstream) Breaker() *Breaker { return u.breaker }
+
+var pathParam = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// BuildPath fills the {name} parameters of a backend path template, URL-encoding each value.
+// BuildPath("/users/{id}", f) with f("id") == "42" gives "/users/42". A missing or empty value
+// is an error.
+func BuildPath(template string, param func(name string) string) (string, error) {
+	var missing []string
+	path := pathParam.ReplaceAllStringFunc(template, func(match string) string {
+		name := match[1 : len(match)-1]
+		value := ""
+		if param != nil {
+			value = param(name)
+		}
+		if value == "" {
+			missing = append(missing, name)
+			return match
+		}
+		return url.PathEscape(value)
+	})
+	if len(missing) > 0 {
+		return "", fmt.Errorf("missing path parameter %q for backend path %s", missing[0], template)
+	}
+	return path, nil
+}
+
+// Proxy returns a handler that forwards the request to method and path on the backend and
+// sends back its answer. path may contain {name} parameters, filled with param(r, name):
+// chi.URLParam with Chi, or (*http.Request).PathValue with http.ServeMux. The query string is
+// forwarded verbatim. A HEAD request stays a HEAD request.
+func (u *Upstream) Proxy(method, path string, param func(r *http.Request, name string) string) http.HandlerFunc {
+	method = strings.ToUpper(method)
+	return func(w http.ResponseWriter, r *http.Request) {
+		target, err := BuildPath(path, func(name string) string {
+			if param == nil {
+				return ""
+			}
+			return param(r, name)
+		})
+		if err != nil {
+			slog.Error("route misconfigured", "service", u.name, "error", err)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+
+		m := method
+		if r.Method == http.MethodHead {
+			m = http.MethodHead
+		}
+		header := RequestHeader(r)
+		var body []byte
+		if m != http.MethodGet && m != http.MethodHead && r.Body != nil {
+			body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, MaxRequestBody))
+			var tooLarge *http.MaxBytesError
+			switch {
+			case errors.As(err, &tooLarge):
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+					"error":   "Content Too Large",
+					"message": fmt.Sprintf("request body is larger than %d bytes", MaxRequestBody),
+				})
+				return
+			case err != nil:
+				// the client went away while sending the body
+				return
+			}
+			if len(body) > 0 {
+				if ct := r.Header.Get("Content-Type"); ct != "" {
+					header.Set("Content-Type", ct)
+				}
+			} else {
+				body = nil
+			}
+		}
+
+		resp, err := u.Send(r.Context(), m, target, header, body)
+		if err != nil {
+			var upstreamErr *Error
+			if !errors.As(err, &upstreamErr) {
+				// the client went away; nobody is left to answer
+				slog.Debug("request cancelled", "service", u.name, "method", m, "path", target, "error", err)
+				return
+			}
+			if upstreamErr.Code == CodeCircuitOpen {
+				// rejections by an open circuit are expected and frequent; keep them out of warn logs
+				slog.Debug("backend call refused", "service", u.name, "method", m, "path", target, "code", upstreamErr.Code)
+			} else {
+				slog.Warn("backend call failed", "service", u.name, "method", m, "path", target,
+					"code", upstreamErr.Code, "error", upstreamErr.Message)
+			}
+			WriteError(w, upstreamErr)
+			return
+		}
+		WriteResponse(w, resp, m)
+	}
+}
+
+// RequestHeader returns the headers of r that are forwarded to backends.
+func RequestHeader(r *http.Request) http.Header {
+	header := http.Header{}
+	for _, name := range forwardedRequestHeaders {
+		if values := r.Header.Values(name); len(values) > 0 {
+			header[name] = append([]string(nil), values...)
+		}
+	}
+	return header
+}
+
+// Send makes a request to the backend through the circuit breaker, retrying GET, HEAD and
+// OPTIONS after a timeout, a connection failure or a 5xx answer. It returns the response for
+// any status below 500, an *Error for a failure, or ctx's error when ctx ends first.
+// path is appended to the base URL and may include a query string.
+func (u *Upstream) Send(ctx context.Context, method, path string, header http.Header, body []byte) (*Response, error) {
+	var resp *Response
+	call := func() error {
+		var err error
+		resp, err = u.send(ctx, method, path, header, body)
+		return err
+	}
+	var err error
+	if u.breaker != nil {
+		err = u.breaker.Execute(call)
+	} else {
+		err = call()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (u *Upstream) send(ctx context.Context, method, path string, header http.Header, body []byte) (*Response, error) {
+	target := u.baseURL + path
+	attempts := 1
+	if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
+		attempts += u.retries
+	}
+	for attempt := 1; ; attempt++ {
+		resp, failure := u.exchange(ctx, method, target, header, body)
+		if failure == nil && resp.Status < 500 {
+			return resp, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if failure == nil {
+			failure = &Error{
+				Code:           CodeError,
+				Service:        u.name,
+				Message:        fmt.Sprintf("%s returned %d", u.name, resp.Status),
+				UpstreamStatus: resp.Status,
+			}
+		}
+		if attempt >= attempts {
+			return nil, failure
+		}
+		slog.Warn("backend call failed, retrying", "service", u.name, "method", method, "url", target,
+			"code", failure.Code, "attempt", attempt, "retries", attempts-1)
+		delay := u.retryDelay << min(attempt-1, 10)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// exchange makes one attempt. It returns the response for any status, or an *Error with
+// CodeTimeout or CodeUnavailable.
+func (u *Upstream) exchange(ctx context.Context, method, target string, header http.Header, body []byte) (*Response, *Error) {
+	ctx, cancel := context.WithTimeout(ctx, u.timeout)
+	defer cancel()
+
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
+	if err != nil {
+		return nil, &Error{Code: CodeUnavailable, Service: u.name, Message: "invalid backend URL " + target, Err: err}
+	}
+	for name, values := range header {
+		req.Header[name] = values
+	}
+
+	resp, err := u.client.Do(req)
+	var data []byte
+	if err == nil {
+		// the timeout covers the body as well as the headers
+		data, err = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, &Error{
+				Code:    CodeTimeout,
+				Service: u.name,
+				Message: fmt.Sprintf("%s did not respond within %d ms", u.name, u.timeout.Milliseconds()),
+				Err:     err,
+			}
+		}
+		return nil, &Error{Code: CodeUnavailable, Service: u.name, Message: u.name + " is unreachable", Err: err}
+	}
+	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: data}, nil
+}
+
+// WriteResponse sends a backend response to the client: its status, the forwarded headers and
+// its body (none for HEAD, 204, 205 and 304).
+func WriteResponse(w http.ResponseWriter, resp *Response, method string) {
+	header := w.Header()
+	for _, name := range forwardedResponseHeaders {
+		if values := resp.Header.Values(name); len(values) > 0 {
+			header[name] = append([]string(nil), values...)
+		}
+	}
+	noBody := method == http.MethodHead || resp.Status == http.StatusNoContent ||
+		resp.Status == http.StatusResetContent || resp.Status == http.StatusNotModified
+	if !noBody {
+		header.Set("Content-Length", strconv.Itoa(len(resp.Body)))
+	}
+	w.WriteHeader(resp.Status)
+	if !noBody && len(resp.Body) > 0 {
+		_, _ = w.Write(resp.Body)
+	}
+}
+
+// WriteError answers a failed backend call: 502, 503 (with Retry-After for an open circuit) or
+// 504, with the body {"error", "message", "code", "service"}.
+func WriteError(w http.ResponseWriter, err *Error) {
+	status := err.Status()
+	if err.Code == CodeCircuitOpen {
+		seconds := max(1, int(math.Ceil(err.RetryAfter.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	}
+	writeJSON(w, status, map[string]string{
+		"error":   http.StatusText(status),
+		"message": err.Message,
+		"code":    err.Code,
+		"service": err.Service,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	data, _ := json.Marshal(body)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+}
+
+// envInt reads a non-negative integer from key+suffix, or returns fallback.
+func envInt(key, suffix string, fallback int) int {
+	if key == "" {
+		return fallback
+	}
+	raw := os.Getenv(key + suffix)
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || value < 0 {
+		slog.Warn("ignoring invalid environment variable", "name", key+suffix, "value", raw)
+		return fallback
+	}
+	return value
+}
+
+// envMillis reads a duration in milliseconds from key+suffix, or returns fallback.
+func envMillis(key, suffix string, fallback time.Duration) time.Duration {
+	if key == "" || os.Getenv(key+suffix) == "" {
+		return fallback
+	}
+	return time.Duration(envInt(key, suffix, int(fallback.Milliseconds()))) * time.Millisecond
+}

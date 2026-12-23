@@ -1,6 +1,6 @@
 # Design: Go upstream runtime (Go parity step G1), v3.15
 
-Status: draft for review (2026-12-23). Nothing here is implemented yet.
+Status: accepted 2026-12-24 (all four decisions as recommended). Delivery step 1 done.
 
 ## Goal
 
@@ -120,7 +120,7 @@ regeneration, golangci-lint and generated tests (G4); Echo and Fiber servers (G5
 
 ## Tests
 
-- Go unit tests for the runtime (`test/runtime/go/`): the runtime files are copied into a temporary
+- Go unit tests for the runtime (`cmd/bffgen/commands/testdata/go_runtime/`, run by `TestGoRuntime`): the runtime files are copied into a temporary
   module and tested with `httptest` backends: params and query, header allowlists, body rules,
   timeout, retries (idempotent only), each error code, breaker open/half-open/closed, Retry-After,
   gzip, redirects, env overrides. Run in CI.
