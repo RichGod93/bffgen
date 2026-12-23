@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.14.1] - 2026-12-23
+
+### Fixed
+- Go projects did not compile once they had routes: `init` wrote a placeholder `main.go` and
+  `bffgen generate` appended the routes after it, outside any function (the real server went to
+  `cmd/server/main.go`, which the instructions never mentioned). `init` and `generate` now write one
+  `main.go`, a Chi server with CORS, request logging, panic recovery, `GET /health` and one reverse-proxy
+  route per endpoint, between bffgen markers. In existing projects, `bffgen generate` replaces the
+  placeholder (keeping `main.go.bak`); a `main.go` without markers is left alone, with an error.
+  `cmd/server/main.go` is no longer written.
+- `bffgen init` printed setup steps the generated code does not use: Redis for rate limiting and
+  `ENCRYPTION_KEY` for every project, and JWT steps for Go. It now prints `JWT_SECRET` guidance for
+  Node.js and Python only.
+- Python projects were shown the Go next steps (`go mod download`, `go run main.go`); they now get
+  venv, `pip install -r requirements.txt` and `uvicorn main:app --reload`.
+- `bffgen doctor` no longer warns about `ENCRYPTION_KEY`, `JWT_SECRET` and `REDIS_URL` in Go projects,
+  or about a missing `cmd/server/main.go`.
+
+### Changed
+- Go support is documented as experimental: the server is Chi for `--framework chi`, `echo` and
+  `fiber` alike, with no auth, rate limiting or backend resilience yet. The README no longer claims JWT
+  auth, rate limiting and Redis for Go.
+- The Go end-to-end test (CI) now builds the project as created by `init` and after a template's routes
+  are generated, regenerates idempotently, and checks that a proxy route is registered.
+
 ## [3.14.0] - 2026-12-23
 
 ### Added

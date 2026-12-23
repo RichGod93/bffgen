@@ -149,6 +149,11 @@ func (g *Generator) wrapContentInMarkers(content string) string {
 	return result.String()
 }
 
+// WrapContent returns content between the generator's markers, as GenerateFile writes a new file
+func (g *Generator) WrapContent(content string) string {
+	return g.wrapContentInMarkers(content)
+}
+
 // handleCheckMode handles check mode (dry-run with diffing)
 func (g *Generator) handleCheckMode(filePath, existingContent, updatedContent string, diff *DiffResult) error {
 	fmt.Printf("🔍 Check mode: %s\n", filePath)

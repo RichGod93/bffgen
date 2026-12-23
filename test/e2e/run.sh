@@ -5,8 +5,9 @@
 #
 #   test/e2e/run.sh <nodejs-express|nodejs-fastify|python-fastapi|go-chi|go-echo|go-fiber> <workdir>
 #
-# Go targets only check that the project builds, vets and serves /health (the Go scaffold is a
-# minimal server; the HTTP checks in checks.js are for the Node.js and Python targets).
+# Go targets (experimental; the server is Chi for every framework) check that the project builds as
+# created by init and after a template's routes are generated, vets, serves /health and registers the
+# proxy routes. The HTTP checks in checks.js are for the Node.js and Python targets.
 #
 # BFFGEN   CLI to test (default: bffgen on PATH)
 # PYTHON   interpreter for the FastAPI virtualenv (default: python3)
@@ -104,13 +105,19 @@ case "$lang" in
     export NO_ENCODED_SLASH=1 # Starlette decodes %2F before routing
     ;;
   go-chi|go-echo|go-fiber)
-    step "bffgen generate" "$bffgen" generate
     step "go mod tidy" go mod tidy
-    step "go build" go build -o "$work/server" .
+    step "builds as created by init" go build -o "$work/server" .
+    step "bffgen add-template auth" sh -c 'yes "" | head -n 20 | "$1" add-template auth' _ "$bffgen"
+    step "bffgen generate" "$bffgen" generate
+    step "bffgen generate again (one marked block)" sh -c '"$1" generate && [ "$(grep -c "bffgen:begin" main.go)" = 1 ]' _ "$bffgen"
+    step "go mod tidy" go mod tidy
+    step "go build (with routes)" go build -o "$work/server" .
     step "go vet" go vet ./...
     "$work/server" >"$work/server.log" 2>&1 & server=$!
     trap 'kill $server 2>/dev/null' EXIT
     step "serves /health" sh -c 'for _ in $(seq 100); do curl -fs localhost:8080/health >/dev/null && exit 0; sleep 0.2; done; exit 1'
+    # registered and proxied: no backend is running, so 502 (an unknown route would be 404)
+    step "proxy route registered (502 without backend)" sh -c '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST localhost:8080/api/auth/login)" = 502 ]'
     exit $status
     ;;
   *) echo "unsupported language: $lang" >&2; exit 2 ;;
