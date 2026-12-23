@@ -235,18 +235,16 @@ LOG_LEVEL=debug
 {SERVICE_NAME}_CIRCUIT_FAILURE_THRESHOLD=5
 {SERVICE_NAME}_CIRCUIT_RESET_TIMEOUT=30000
 
-# Rate Limiting
+# Rate Limiting (in memory, per instance)
 RATE_LIMIT=100
-REDIS_URL=redis://localhost:6379
+
+# Optional: Redis for src/utils/cache-manager.js and npm run cache:clear
+# REDIS_URL=redis://localhost:6379
 ```
 
-### Go
+### Go (experimental)
 
-```env
-JWT_SECRET=your-secret-key
-ENCRYPTION_KEY=your-encryption-key
-REDIS_URL=redis://localhost:6379
-```
+Generated Go projects read no environment variables yet; the server listens on `:8080`.
 
 ## NPM Scripts (Node.js)
 

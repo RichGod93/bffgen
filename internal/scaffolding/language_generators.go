@@ -103,10 +103,23 @@ func GetSupportedLanguages() []LanguageConfig {
 		GetLanguageConfig(LanguageNodeExpress),
 		GetLanguageConfig(LanguageNodeFastify),
 		GetLanguageConfig(LanguagePythonFastAPI),
-		GetLanguageConfig(LanguageNodeApollo),
 		GetLanguageConfig(LanguageGo),
-		GetLanguageConfig(LanguageGoGqlgen),
 	}
+}
+
+// SupportedLanguageNames is the list of --lang values for messages and help text
+const SupportedLanguageNames = "nodejs-express, nodejs-fastify, python-fastapi, go"
+
+// UnavailableLanguageReason explains why a known but not yet generated language cannot be used.
+// Up to v3.14.2 these were offered by init and produced an empty project.
+func UnavailableLanguageReason(lang string) (string, bool) {
+	switch LanguageType(lang) {
+	case LanguageNodeApollo:
+		return "the Apollo GraphQL target is not available yet (it is planned; earlier versions generated an empty project)", true
+	case LanguageGoGqlgen:
+		return "the Go gqlgen GraphQL target is not available yet (it is planned after the Go target reaches parity with Node.js; earlier versions generated an empty project)", true
+	}
+	return "", false
 }
 
 // IsValidLanguage checks if a language type is supported

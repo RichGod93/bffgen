@@ -230,10 +230,6 @@ var templateRegistryListCmd = &cobra.Command{
 }
 
 func init() {
-	templateCmd.AddCommand(templateListCmd)
-	templateCmd.AddCommand(templateShowCmd)
-	templateCmd.AddCommand(templateInstallCmd)
-
 	templateCmd.AddCommand(templateRegistryCmd)
 	templateRegistryCmd.AddCommand(templateRegistryUpdateCmd)
 	templateRegistryCmd.AddCommand(templateRegistryListCmd)
