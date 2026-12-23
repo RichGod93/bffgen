@@ -203,13 +203,14 @@ jobs:
         with:
           node-version: 24
 
-      # The registry shows new versions a few minutes apart, and pnpm/Yarn resolve every platform
-      # package (optionalDependencies), so wait until all seven packages are visible
+      # The registry shows new versions minutes apart (v3.13.0: one platform package after ~13 min),
+      # and pnpm/Yarn resolve every platform package (optionalDependencies), so wait up to 30 min
+      # until all seven packages are visible
       - name: Wait until all npm packages of <version> are visible
         shell: bash
         run: |
           pkgs="bffgen @bffgen/darwin-arm64 @bffgen/darwin-x64 @bffgen/linux-arm64 @bffgen/linux-x64 @bffgen/win32-arm64 @bffgen/win32-x64"
-          for attempt in $(seq 1 40); do
+          for attempt in $(seq 1 120); do
             missing=""
             for p in $pkgs; do
               [ "$(npm view "$p@$VERSION" version 2>/dev/null)" = "$VERSION" ] || missing="$missing $p"

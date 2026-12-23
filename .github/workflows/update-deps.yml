@@ -1,0 +1,79 @@
+name: Update dependency manifest
+
+# Weekly: `bffgen update-deps --write` raises the versions pinned for generated projects
+# (internal/registry/versions.yaml) to releases at least 7 days old, within each release line.
+# Changes go to a deps/versions-<date> pull request to master, like Dependabot's; they ship with
+# the next release. Major updates are listed in the pull request but not applied.
+#
+# Pull requests opened with GITHUB_TOKEN do not start other workflows, so this workflow starts CI
+# on the branch itself (workflow_dispatch is allowed); its checks show on the pull request.
+# Opening the pull request needs Settings > Actions > General > "Allow GitHub Actions to create
+# and approve pull requests"; without it the branch is pushed and the job summary links to it.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-deps
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: bffgen update-deps --write
+        run: go run ./cmd/bffgen update-deps --write --report "$RUNNER_TEMP/report.md"
+
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- internal/registry/versions.yaml; then
+            echo "No updates within the current release lines." | tee -a "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          branch="deps/versions-$(date -u +%F)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -q -m "chore(deps): update versions for generated projects" -- internal/registry/versions.yaml
+          git push -q --force origin "$branch"
+
+          {
+            echo "Weekly \`bffgen update-deps --write\`: versions pinned for generated projects, raised to"
+            echo "releases at least 7 days old within each release line. Ships with the next bffgen release."
+            echo
+            echo "CI runs on this branch (started by the workflow); the generated-projects jobs install,"
+            echo "lint, test and audit fresh Express, Fastify (npm, pnpm, Yarn) and FastAPI projects."
+            echo
+            cat "$RUNNER_TEMP/report.md"
+          } > "$RUNNER_TEMP/body.md"
+
+          if gh pr view "$branch" --json state -q .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit "$branch" --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh pr create --base master --head "$branch" \
+              --title "chore(deps): versions for generated projects ($(date -u +%F))" \
+              --body-file "$RUNNER_TEMP/body.md"; then
+            echo "::warning::Could not open the pull request (allow GitHub Actions to create pull requests in the repository settings)."
+            echo "Branch pushed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/master...${branch}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+          gh workflow run ci.yml --ref "$branch"

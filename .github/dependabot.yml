@@ -1,6 +1,7 @@
 # Weekly updates for bffgen's own Go modules and the GitHub Actions used in CI and releases.
 # Dependabot PRs are exempt from the release-branch naming check; they ship with the next release.
-# Versions in *generated* projects live in internal/registry/versions.yaml (bffgen update-deps).
+# Versions in *generated* projects live in internal/registry/versions.yaml; the weekly
+# update-deps workflow (.github/workflows/update-deps.yml) updates those.
 version: 2
 updates:
   - package-ecosystem: gomod
