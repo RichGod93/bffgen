@@ -40,6 +40,14 @@ node -e '
   fs.writeFileSync(f, JSON.stringify(pkg, null, 2) + "\n");
 ' "$version"
 
+# npm/create-bff/package.json: same version, runs exactly that bffgen
+node -e '
+  const fs = require("fs"); const f = "npm/create-bff/package.json";
+  const pkg = JSON.parse(fs.readFileSync(f, "utf8"));
+  pkg.version = process.argv[1]; pkg.dependencies.bffgen = process.argv[1];
+  fs.writeFileSync(f, JSON.stringify(pkg, null, 2) + "\n");
+' "$version"
+
 # internal/registry/versions.yaml metadata
 perl -0pi -e "s/(metadata:\n  version: )\"[^\"]*\"/\${1}\"$version\"/; s/(  last_updated: )\"[^\"]*\"/\${1}\"${today}T00:00:00Z\"/; s/(  bffgen_version: )\"[^\"]*\"/\${1}\"$version\"/" internal/registry/versions.yaml
 

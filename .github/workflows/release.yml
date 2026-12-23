@@ -229,6 +229,18 @@ jobs:
           done
           exit 1
 
+      # Skipped until create-bff has had its first (manual) publish
+      - name: npm create bff@<version> -- --version
+        shell: bash
+        run: |
+          npm view create-bff name >/dev/null 2>&1 || { echo "::notice::create-bff is not on npm yet; skipped"; exit 0; }
+          for attempt in $(seq 1 60); do
+            [ "$(npm view "create-bff@$VERSION" version 2>/dev/null)" = "$VERSION" ] && break
+            echo "attempt $attempt: create-bff@$VERSION not visible yet"; sleep 15
+          done
+          out="$(npm create --yes "bff@$VERSION" -- --version 2>&1)"; echo "$out"
+          grep -q "bffgen version v$VERSION" <<<"$out"
+
       - name: pnpm dlx and yarn dlx bffgen@<version> --version
         shell: bash
         run: |

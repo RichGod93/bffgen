@@ -82,8 +82,12 @@ releasing the next patch version.
   packages only).
 - **First publish of the platform packages is by hand** (`scripts/npm-publish.sh X.Y.Z`, see below):
   npm only offers trusted publishing for packages that already exist.
+- **`create-bff`** (`npm create bff`, package in `npm/create-bff/`): the first publish is by hand, from
+  the release tag, after `bffgen` of that version is on npm: `git switch --detach vX.Y.Z && (cd npm/create-bff
+  && npm publish --access public)`. Then add it to trusted publishing like the others (below). Until it
+  exists on npm, the release workflow skips it.
 - **npm trusted publishing** (optional; until it's set up, publish by hand): on npmjs.com, for
-  `bffgen` **and each of the six `@bffgen/*` packages**, open *Settings* → *Trusted publishing* →
+  `bffgen`, `create-bff` **and each of the six `@bffgen/*` packages**, open *Settings* → *Trusted publishing* →
   GitHub Actions, repository `RichGod93/bffgen`, workflow `release.yml`. Then set the repository variable
   `NPM_TRUSTED_PUBLISHING` to `true` (*Settings → Secrets and variables → Actions → Variables*).
   The workflow never uses a long-lived npm token. While the variable is unset, the run summary

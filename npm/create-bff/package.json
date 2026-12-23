@@ -1,0 +1,40 @@
+{
+  "name": "create-bff",
+  "version": "3.13.0",
+  "description": "Create a Backend-for-Frontend (BFF) service: npm create bff (runs bffgen init)",
+  "bin": {
+    "create-bff": "index.js"
+  },
+  "dependencies": {
+    "bffgen": "3.13.0"
+  },
+  "keywords": [
+    "bff",
+    "backend-for-frontend",
+    "create",
+    "scaffold",
+    "express",
+    "fastify",
+    "fastapi",
+    "bffgen"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RichGod93/bffgen.git",
+    "directory": "npm/create-bff"
+  },
+  "homepage": "https://github.com/RichGod93/bffgen#readme",
+  "bugs": {
+    "url": "https://github.com/RichGod93/bffgen/issues"
+  },
+  "author": "RichGod93",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "index.js",
+    "README.md",
+    "LICENSE"
+  ]
+}
