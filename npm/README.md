@@ -1,8 +1,8 @@
 # bffgen
 
-**Backend-for-Frontend (BFF) generator.** Scaffold a BFF service in **Node.js (Express or Fastify)**,
-**Python (FastAPI)** or **Go (Chi, Echo, Fiber)**, then generate its routes from a config file
-listing your backend services.
+**Generate a Backend-for-Frontend from a config file.** Scaffold a BFF in **Node.js (Express or
+Fastify)** or **Python (FastAPI)** that proxies and aggregates your backend services, with JWT auth and
+roles, rate limiting, timeouts, retries and circuit breakers already wired in. Go support is experimental.
 
 [![npm version](https://img.shields.io/npm/v/bffgen.svg)](https://www.npmjs.com/package/bffgen)
 [![Monthly downloads](https://img.shields.io/npm/dm/bffgen.svg)](https://npm-stat.com/charts.html?package=bffgen)
@@ -28,9 +28,9 @@ yarn dlx bffgen init my-bff --lang nodejs-express  # a Yarn 4 project: cd my-bff
 npx bffgen init my-bff --lang python-fastapi
 cd my-bff && ./setup.sh && source venv/bin/activate && uvicorn main:app --reload
 
-# Go (Chi, Echo or Fiber)
+# Go (experimental: a Chi proxy server)
 npx bffgen init my-bff --lang go --framework chi
-cd my-bff && go run main.go
+cd my-bff && go mod tidy && go run .
 ```
 
 Or install it globally (`npm install -g bffgen`, `pnpm add -g bffgen`), then run `bffgen init …`.

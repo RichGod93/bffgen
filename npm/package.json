@@ -40,6 +40,10 @@
   "bugs": {
     "url": "https://github.com/RichGod93/bffgen/issues"
   },
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/RichGod93"
+  },
   "author": "RichGod93",
   "license": "MIT",
   "engines": {
