@@ -9,7 +9,7 @@
 
 {{if .Backends -}}
 const { createUpstream } = require('../utils/upstream');
-const { JSONScalar, endpointResolver } = require('../utils/graphql');
+const { JSONScalar{{.Imports}} } = require('../utils/graphql');
 {{- range .Backends}}
 
 const {{.Var}} = createUpstream('{{js .ServiceName}}', {
@@ -28,15 +28,15 @@ module.exports = {
   JSON: JSONScalar,
   Query: {
     status: () => 'ok'{{if .Query}},{{end}}
-{{- range $i, $f := .Query}}
-    // {{$f.Method}} {{$f.Path}} on {{$f.ServiceName}}
-    {{$f.Name}}: endpointResolver({{$f.Var}}, { method: '{{$f.Method}}', path: '{{js $f.Path}}' }{{with $f.OptionsJS}}, {{.}}{{end}}){{if $f.More}},{{end}}
+{{- range .Query}}
+    // {{.Comment}}
+    {{.Name}}: {{.ResolverJS}}{{if .More}},{{end}}
 {{- end}}
   }{{if .Mutation}},
   Mutation: {
 {{- range .Mutation}}
-    // {{.Method}} {{.Path}} on {{.ServiceName}}
-    {{.Name}}: endpointResolver({{.Var}}, { method: '{{.Method}}', path: '{{js .Path}}' }{{with .OptionsJS}}, {{.}}{{end}}){{if .More}},{{end}}
+    // {{.Comment}}
+    {{.Name}}: {{.ResolverJS}}{{if .More}},{{end}}
 {{- end}}
   }{{end}}
 };

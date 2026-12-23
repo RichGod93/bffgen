@@ -7,6 +7,7 @@
  *   JSONScalar                          the JSON scalar used by generated fields
  *   createContext(req)                  per-request context: the user, forwarded headers, a call cache
  *   endpointResolver(upstream, route)   a resolver that calls one backend endpoint
+ *   aggregateResolver(sources)          a resolver that calls several backends in parallel
  *
  * Authentication (src/middleware/auth.js reads and verifies the token, as for REST routes):
  *   - a token that is present but invalid or expired rejects the whole request: HTTP 401 with
@@ -31,6 +32,12 @@
  *   UPSTREAM_CLIENT_ERROR  backend answered 4xx; `upstreamStatus` and the parsed `upstreamBody`
  *                          are included                                  (REST: passed through)
  * Backend 5xx bodies are never passed on.
+ *
+ * Aggregates (as the REST aggregate routes): all sources are called in parallel.
+ *   - a required source fails, or every source fails: the aggregate field is null with that
+ *     source's error
+ *   - an optional source fails: its sub-field is null with its error (path [aggregate, source]),
+ *     the other sources are returned, and `sources` reports "ok" or the error code per source
  */
 
 const { GraphQLError, GraphQLScalarType, Kind } = require('graphql');
@@ -212,10 +219,50 @@ function endpointResolver(upstream, route, { params = [], auth = false, roles = 
   };
 }
 
+/**
+ * Resolver for an aggregate field.
+ * @param {Array<{as: string, upstream: Upstream, path: string, required: boolean}>} sources -
+ *   GET requests to make; path may contain :params (also in its query string), filled from the
+ *   field's arguments
+ * @param {Object} [options] - params, auth and roles, as for endpointResolver()
+ */
+function aggregateResolver(sources, { params = [], auth = false, roles = [] } = {}) {
+  return async (parent, args, context) => {
+    checkAccess(context, auth, roles);
+    const values = Object.fromEntries(params.map(name => [name, args[name]]));
+    const results = await Promise.all(sources.map(source =>
+      callEndpoint(source.upstream, { method: 'GET', path: source.path }, { params: values }, context).then(
+        data => ({ data }),
+        error => {
+          if (!(error instanceof GraphQLError)) {
+            throw error; // a bug, not a failed backend call
+          }
+          return { error };
+        }
+      )
+    ));
+
+    const allFailed = results.every(result => 'error' in result);
+    const decisive = results.find((result, i) => 'error' in result && (sources[i].required || allFailed));
+    if (decisive) {
+      throw decisive.error;
+    }
+    const value = { sources: {} };
+    results.forEach((result, i) => {
+      const { as } = sources[i];
+      // An Error as a field's value makes that field null and reports the error at its path
+      value[as] = 'error' in result ? result.error : result.data;
+      value.sources[as] = 'error' in result ? result.error.extensions.code : 'ok';
+    });
+    return value;
+  };
+}
+
 module.exports = {
   JSONScalar,
   createContext,
   endpointResolver,
+  aggregateResolver,
   checkAccess,
   toGraphQLError
 };

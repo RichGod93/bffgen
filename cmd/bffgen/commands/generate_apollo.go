@@ -40,17 +40,54 @@ type apolloBackend struct {
 
 // apolloField is one generated Query or Mutation field
 type apolloField struct {
-	Name, Args, Type, Description  string
-	ServiceName, Var, Method, Path string
-	OptionsJS                      string // endpointResolver options ({ params, auth, roles }), "" when none
-	More                           bool   // another field follows (for the comma)
-	origin                         string // for error messages
+	Name        string
+	Args        string // "" for none
+	Type        string
+	Description string // escaped for a GraphQL string
+	Comment     string // JS comment above the resolver
+	ResolverJS  string
+	More        bool // another field follows (for the comma)
+	method      string
+	origin      string // for error messages
+}
+
+// apolloType is a generated object type (one per aggregate)
+type apolloType struct {
+	Name, Description string
+	Fields            []apolloTypeField
+}
+
+type apolloTypeField struct {
+	Name, Type, Description string
 }
 
 // apolloSchemaData is the data of both generated GraphQL templates
 type apolloSchemaData struct {
 	Backends        []apolloBackend
+	Imports         string // names required from ../utils/graphql
 	Query, Mutation []apolloField
+	Types           []apolloType
+}
+
+// accessOptions returns the resolver options for path params, auth and roles ("" when none) and
+// the note for the field's description
+func accessOptions(params []string, auth bool, roles []string) (string, string) {
+	var options []string
+	if len(params) > 0 {
+		options = append(options, "params: "+jsStringArray(params))
+	}
+	note := ""
+	if len(roles) > 0 {
+		options = append(options, "roles: "+jsStringArray(roles))
+		note = ". Requires one of the roles: " + strings.Join(roles, ", ")
+	} else if auth {
+		options = append(options, "auth: true")
+		note = ". Requires a token"
+	}
+	if len(options) == 0 {
+		return "", note
+	}
+	return "{ " + strings.Join(options, ", ") + " }", note
 }
 
 // userSchemaTypes returns the type names declared in a schema file, or none if it does not exist
@@ -148,45 +185,119 @@ func apolloEndpointField(backend apolloBackend, endpoint map[string]interface{},
 		args = append(args, "input: JSON")
 	}
 
-	var options []string
-	if len(params) > 0 {
-		options = append(options, "params: "+jsStringArray(params))
-	}
-	description := fmt.Sprintf("%s %s on %s", method, path, backend.ServiceName)
-	if len(roles) > 0 {
-		options = append(options, "roles: "+jsStringArray(roles))
-		description += ". Requires one of the roles: " + strings.Join(roles, ", ")
-	} else if auth {
-		options = append(options, "auth: true")
-		description += ". Requires a token"
-	}
-	optionsJS := ""
-	if len(options) > 0 {
-		optionsJS = "{ " + strings.Join(options, ", ") + " }"
+	optionsJS, note := accessOptions(params, auth, roles)
+	// path matches safeRoutePath (no quotes or backslashes), so it is written unescaped
+	resolver := fmt.Sprintf("endpointResolver(%s, { method: '%s', path: '%s' }", backend.Var, method, path)
+	if optionsJS != "" {
+		resolver += ", " + optionsJS
 	}
 
 	return apolloField{
 		Name:        field,
 		Args:        strings.Join(args, ", "),
 		Type:        fieldType,
-		Description: graphqlStringEscaper.Replace(description),
-		ServiceName: backend.ServiceName,
-		Var:         backend.Var,
-		Method:      method,
-		Path:        path,
-		OptionsJS:   optionsJS,
+		Description: graphqlStringEscaper.Replace(origin + note),
+		Comment:     origin,
+		ResolverJS:  resolver + ")",
+		method:      method,
 		origin:      origin,
 	}, nil
+}
+
+// apolloAggregateField builds the Query field and object type for one aggregate
+func apolloAggregateField(spec aggregateSpec, entry map[string]interface{}, vars map[string]string) (apolloField, apolloType, error) {
+	origin := "aggregate GET " + spec.Path
+	if spec.Name != "" {
+		origin = fmt.Sprintf("aggregate %q", spec.Name)
+	}
+	settings, _ := entry["graphql"].(map[string]interface{})
+	if _, ok := settings["type"]; ok {
+		return apolloField{}, apolloType{}, fmt.Errorf("%s: graphql.type is not available for aggregates (their type is generated)", origin)
+	}
+	field, _ := settings["field"].(string)
+	if field == "" {
+		field = graphqlFieldName(spec.Name)
+		if field == "" {
+			field = nodeHandlerName("GET", spec.Path)
+		}
+	}
+	if !graphqlName.MatchString(field) || strings.HasPrefix(field, "__") {
+		return apolloField{}, apolloType{}, fmt.Errorf("%s: %q is not a valid GraphQL field name; set \"graphql\": {\"field\": \"...\"}", origin, field)
+	}
+
+	params := routeParams(spec.Path)
+	var args []string
+	for _, p := range params {
+		if !graphqlName.MatchString(p) {
+			return apolloField{}, apolloType{}, fmt.Errorf("%s: path parameter :%s cannot be a GraphQL argument (use letters, digits and _)", origin, p)
+		}
+		args = append(args, p+": ID!")
+	}
+
+	typ := apolloType{
+		Name:        strings.ToUpper(field[:1]) + field[1:] + "Aggregate",
+		Description: graphqlStringEscaper.Replace(fmt.Sprintf("Data of the %s (%s): one field per source", origin, spec.Path)),
+	}
+	var sources []string
+	var names []string
+	for _, src := range spec.Sources {
+		if !graphqlName.MatchString(src.As) || strings.HasPrefix(src.As, "__") || src.As == "sources" {
+			return apolloField{}, apolloType{}, fmt.Errorf("%s: source %q cannot be a GraphQL field (use letters, digits and _; \"sources\" is reserved); set its \"as\"", origin, src.As)
+		}
+		note := ""
+		if src.Required {
+			note = " (required: if it fails, the whole aggregate fails)"
+		}
+		typ.Fields = append(typ.Fields, apolloTypeField{
+			Name:        src.As,
+			Type:        "JSON",
+			Description: graphqlStringEscaper.Replace(fmt.Sprintf("GET %s on %s%s", src.Path, src.Backend, note)),
+		})
+		sources = append(sources, fmt.Sprintf("      { as: '%s', upstream: %s, path: '%s', required: %t }",
+			src.As, vars[src.Backend], src.Path, src.Required)) // As and Path are validated: no quotes or backslashes
+		names = append(names, src.As)
+	}
+	typ.Fields = append(typ.Fields, apolloTypeField{
+		Name:        "sources",
+		Type:        "JSON!",
+		Description: `Per source: \"ok\", or the error code of its failed call`,
+	})
+
+	comment := origin // unnamed: "aggregate GET /api/overview"
+	if spec.Name != "" {
+		comment = fmt.Sprintf("%s (GET %s)", origin, spec.Path)
+	}
+	optionsJS, note := accessOptions(params, spec.RequiresAuth, spec.Roles)
+	resolver := "aggregateResolver([\n" + strings.Join(sources, ",\n") + "\n    ]"
+	if optionsJS != "" {
+		resolver += ", " + optionsJS
+	}
+	return apolloField{
+		Name:        field,
+		Args:        strings.Join(args, ", "),
+		Type:        typ.Name,
+		Description: graphqlStringEscaper.Replace(fmt.Sprintf("%s: %s in parallel%s", strings.ToUpper(origin[:1])+origin[1:], strings.Join(names, ", "), note)),
+		Comment:     comment,
+		ResolverJS:  resolver + ")",
+		method:      "GET",
+		origin:      origin,
+	}, typ, nil
 }
 
 // renderApolloFiles renders the generated schema and resolvers from bffgen.config.json.
 // userTypes are the types declared in your schema.graphql (for "graphql": {"type": ...}).
 func renderApolloFiles(config map[string]interface{}, userTypes map[string]bool) (map[string]string, error) {
-	if aggregates, ok := config["aggregates"].([]interface{}); ok && len(aggregates) > 0 {
-		return nil, fmt.Errorf("\"aggregates\" are not available for GraphQL projects yet (nodejs-apollo preview)")
+	specs, err := parseAggregates(config, false)
+	if err != nil {
+		return nil, err
+	}
+	aggregated := map[string]bool{}
+	for _, name := range aggregateBackends(specs) {
+		aggregated[name] = true
 	}
 
 	data := apolloSchemaData{}
+	vars := map[string]string{}
 	names := backendNames{}
 	fields := map[string]string{"Query.status": "the generated status field"}
 	backends, _ := config["backends"].([]interface{})
@@ -197,7 +308,7 @@ func renderApolloFiles(config map[string]interface{}, userTypes map[string]bool)
 		}
 		serviceName, _ := backendMap["name"].(string)
 		endpoints, _ := backendMap["endpoints"].([]interface{})
-		if serviceName == "" || len(endpoints) == 0 {
+		if serviceName == "" || (len(endpoints) == 0 && !aggregated[serviceName]) {
 			continue
 		}
 		if !nodeServiceName.MatchString(serviceName) {
@@ -214,6 +325,7 @@ func renderApolloFiles(config map[string]interface{}, userTypes map[string]bool)
 			return nil, fmt.Errorf("backend %s: %w", serviceName, err)
 		}
 		data.Backends = append(data.Backends, backend)
+		vars[serviceName] = backend.Var
 
 		for _, e := range endpoints {
 			endpoint, ok := e.(map[string]interface{})
@@ -225,7 +337,7 @@ func renderApolloFiles(config map[string]interface{}, userTypes map[string]bool)
 				return nil, err
 			}
 			parent := "Query"
-			if field.Method != "GET" {
+			if field.method != "GET" {
 				parent = "Mutation"
 			}
 			key := parent + "." + field.Name
@@ -240,6 +352,37 @@ func renderApolloFiles(config map[string]interface{}, userTypes map[string]bool)
 			}
 		}
 	}
+	if len(data.Query)+len(data.Mutation) > 0 {
+		data.Imports = ", endpointResolver"
+	}
+
+	entries, _ := config["aggregates"].([]interface{})
+	typeNames := map[string]string{"Query": "", "Mutation": "", "JSON": ""}
+	for i, spec := range specs {
+		entry, _ := entries[i].(map[string]interface{})
+		field, typ, err := apolloAggregateField(spec, entry, vars)
+		if err != nil {
+			return nil, err
+		}
+		key := "Query." + field.Name
+		if other, taken := fields[key]; taken {
+			return nil, fmt.Errorf("%s and %s would both be the GraphQL field %s; set \"graphql\": {\"field\": \"...\"} on one of them", field.origin, other, key)
+		}
+		fields[key] = field.origin
+		if other, taken := typeNames[typ.Name]; taken || userTypes[typ.Name] || graphqlBuiltinTypes[typ.Name] {
+			if other == "" {
+				other = "src/graphql/schema.graphql or a built-in type"
+			}
+			return nil, fmt.Errorf("%s: its type %s is already defined by %s; set \"graphql\": {\"field\": \"...\"} to rename it", field.origin, typ.Name, other)
+		}
+		typeNames[typ.Name] = field.origin
+		data.Query = append(data.Query, field)
+		data.Types = append(data.Types, typ)
+	}
+	if len(specs) > 0 {
+		data.Imports += ", aggregateResolver"
+	}
+
 	for _, list := range [][]apolloField{data.Query, data.Mutation} {
 		for i := range list {
 			list[i].More = i < len(list)-1
@@ -307,8 +450,13 @@ func generateApollo(config map[string]interface{}) error {
 	}
 	printRuntimeActions(runtimeActions, write)
 
-	fields := strings.Count(files[graphqlResolversGeneratedFile], "endpointResolver(")
-	fmt.Printf("📝 Generating the GraphQL schema and resolvers (%d fields) in src/graphql/\n", fields)
+	resolvers := files[graphqlResolversGeneratedFile]
+	fields := strings.Count(resolvers, "endpointResolver(") + strings.Count(resolvers, "aggregateResolver(")
+	plural := "s"
+	if fields == 1 {
+		plural = ""
+	}
+	fmt.Printf("📝 Generating the GraphQL schema and resolvers (%d field%s) in src/graphql/\n", fields, plural)
 	if write {
 		if err := plan.apply("."); err != nil {
 			return err

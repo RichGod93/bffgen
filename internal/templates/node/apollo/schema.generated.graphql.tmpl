@@ -2,8 +2,9 @@
 # until you edit it; after that your version is kept (`--force` regenerates it, saving yours as .bak).
 # Add your own types and fields in schema.graphql.
 #
-# Each field calls one backend endpoint. Arguments: the endpoint's path parameters, `query`
+# Each endpoint field calls one backend endpoint. Arguments: the endpoint's path parameters, `query`
 # (an object sent as the query string) and, for mutations, `input` (sent as the JSON body).
+# Each aggregate field calls its sources in parallel; its type has one field per source.
 
 "Any JSON value: a parsed backend response, or an argument passed on to a backend."
 scalar JSON
@@ -13,7 +14,7 @@ type Query {
   status: String!
 {{- range .Query}}
   "{{.Description}}"
-  {{.Name}}({{.Args}}): {{.Type}}
+  {{.Name}}{{with .Args}}({{.}}){{end}}: {{.Type}}
 {{- end}}
 }
 {{- if .Mutation}}
@@ -21,7 +22,17 @@ type Query {
 type Mutation {
 {{- range .Mutation}}
   "{{.Description}}"
-  {{.Name}}({{.Args}}): {{.Type}}
+  {{.Name}}{{with .Args}}({{.}}){{end}}: {{.Type}}
+{{- end}}
+}
+{{- end}}
+{{- range .Types}}
+
+"{{.Description}}"
+type {{.Name}} {
+{{- range .Fields}}
+  "{{.Description}}"
+  {{.Name}}: {{.Type}}
 {{- end}}
 }
 {{- end}}

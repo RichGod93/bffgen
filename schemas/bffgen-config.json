@@ -123,6 +123,14 @@
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/definitions/aggregateSource" }
+        },
+        "graphql": {
+          "type": "object",
+          "description": "Apollo (nodejs-apollo) projects: the aggregate's Query field (its type, <Field>Aggregate, is generated)",
+          "properties": {
+            "field": { "type": "string", "pattern": "^[_A-Za-z][_0-9A-Za-z]*$", "description": "Field name (default: the aggregate name in camelCase)" }
+          },
+          "additionalProperties": false
         }
       },
       "required": ["sources"],

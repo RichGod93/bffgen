@@ -10,7 +10,7 @@ const appDir = path.resolve(process.env.APP_DIR || 'app');
 const appRequire = createRequire(path.join(appDir, 'package.json'));
 const { ApolloServer } = appRequire('@apollo/server');
 const { createUpstream, request } = appRequire('./src/utils/upstream');
-const { JSONScalar, createContext, endpointResolver } = appRequire('./src/utils/graphql');
+const { JSONScalar, createContext, endpointResolver, aggregateResolver } = appRequire('./src/utils/graphql');
 const { signToken } = appRequire('./src/middleware/auth');
 const express = appRequire('express');
 const jwt = appRequire('jsonwebtoken');
@@ -71,6 +71,17 @@ const typeDefs = `#graphql
     me: JSON
     admin: JSON
     whoami: JSON
+    dashboard(id: ID!): Dashboard
+    degraded(id: ID!): Dashboard
+    broken(id: ID!): Dashboard
+    allDown: Dashboard
+    privateDash(id: ID!): Dashboard
+  }
+  type Dashboard {
+    user: JSON
+    orders: JSON
+    extra: JSON
+    sources: JSON!
   }
   type Mutation {
     createUser(input: JSON): JSON
@@ -127,7 +138,28 @@ test.before(async () => {
         echo: (parent, args) => args.value,
         me: endpointResolver(users, { method: 'GET', path: '/users/me' }, { auth: true }),
         admin: endpointResolver(users, { method: 'GET', path: '/users/admin' }, { roles: ['admin'] }),
-        whoami: (parent, args, context) => context.userId
+        whoami: (parent, args, context) => context.userId,
+        dashboard: aggregateResolver([
+          { as: 'user', upstream: users, path: '/users/:id', required: true },
+          { as: 'orders', upstream: users, path: '/users/orders?for=:id', required: false },
+          { as: 'extra', upstream: users, path: '/text', required: false }
+        ], { params: ['id'] }),
+        degraded: aggregateResolver([
+          { as: 'user', upstream: users, path: '/users/:id', required: true },
+          { as: 'orders', upstream: down, path: '/orders', required: false },
+          { as: 'extra', upstream: users, path: '/users/404', required: false }
+        ], { params: ['id'] }),
+        broken: aggregateResolver([
+          { as: 'user', upstream: users, path: '/users/404', required: true },
+          { as: 'orders', upstream: users, path: '/users/:id', required: false }
+        ], { params: ['id'] }),
+        allDown: aggregateResolver([
+          { as: 'user', upstream: down, path: '/a', required: false },
+          { as: 'orders', upstream: down, path: '/b', required: false }
+        ]),
+        privateDash: aggregateResolver([
+          { as: 'user', upstream: users, path: '/users/:id', required: true }
+        ], { params: ['id'], roles: ['admin'] })
       },
       Mutation: {
         createUser: endpointResolver(users, { method: 'POST', path: '/users' })
@@ -293,4 +325,61 @@ test('HTTP: no token is 200 with field errors; a valid token is 200', async () =
   const ok = await post({ query: '{ me }' }, { authorization: `Bearer ${token}` });
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).data.me.id, 'me');
+});
+
+test('aggregate: sources in parallel, path params also in the query string', async () => {
+  const result = await run('{ dashboard(id: "7") { user orders extra sources } }');
+  assert.equal(result.errors, undefined);
+  assert.equal(result.data.dashboard.user.id, '7');
+  assert.equal(result.data.dashboard.orders.id, 'orders');
+  assert.equal(result.data.dashboard.orders.query, '?for=7');
+  assert.equal(result.data.dashboard.extra, 'hello');
+  assert.deepEqual(result.data.dashboard.sources, { user: 'ok', orders: 'ok', extra: 'ok' });
+});
+
+test('aggregate: failing optional sources are null with errors at their path', async () => {
+  const result = await run('{ degraded(id: "7") { user orders extra sources } }');
+  assert.equal(result.data.degraded.user.id, '7');
+  assert.equal(result.data.degraded.orders, null);
+  assert.equal(result.data.degraded.extra, null);
+  assert.deepEqual(result.data.degraded.sources, { user: 'ok', orders: 'UPSTREAM_UNAVAILABLE', extra: 'UPSTREAM_CLIENT_ERROR' });
+  const byPath = Object.fromEntries(result.errors.map(e => [e.path.join('.'), e.extensions]));
+  assert.equal(byPath['degraded.orders'].code, 'UPSTREAM_UNAVAILABLE');
+  assert.equal(byPath['degraded.extra'].code, 'UPSTREAM_CLIENT_ERROR');
+  assert.equal(byPath['degraded.extra'].upstreamStatus, 404);
+});
+
+test('aggregate: a source that is not selected still reports in sources', async () => {
+  const result = await run('{ degraded(id: "7") { user sources } }');
+  assert.equal(result.errors, undefined, 'errors of unselected sources are not reported');
+  assert.equal(result.data.degraded.sources.orders, 'UPSTREAM_UNAVAILABLE');
+});
+
+test('aggregate: a failing required source nulls the aggregate with its error', async () => {
+  const result = await run('{ broken(id: "7") { user orders sources } whoami }');
+  assert.equal(result.data.broken, null);
+  assert.equal(result.data.whoami, 'u1');
+  assert.deepEqual(result.errors.map(e => [e.path.join('.'), e.extensions.code]), [['broken', 'UPSTREAM_CLIENT_ERROR']]);
+});
+
+test('aggregate: every source failing nulls the aggregate', async () => {
+  const result = await run('{ allDown { user sources } }');
+  assert.equal(result.data.allDown, null);
+  assert.equal(codeOf(result), 'UPSTREAM_UNAVAILABLE');
+});
+
+test('aggregate: auth and roles', async () => {
+  const anonymous = await run('{ privateDash(id: "1") { user } }', undefined, { headers: {} });
+  assert.equal(codeOf(anonymous), 'UNAUTHENTICATED');
+  const user = await run('{ privateDash(id: "1") { user } }');
+  assert.equal(codeOf(user), 'FORBIDDEN');
+  const admin = await run('{ privateDash(id: "1") { user } }', undefined, { headers: { authorization: `Bearer ${adminToken}` } });
+  assert.equal(admin.data.privateDash.user.id, '1');
+});
+
+test('aggregate and endpoint fields share identical GET calls', async () => {
+  const before = calls;
+  const result = await run('{ user(id: "5") dashboard(id: "5") { user } }');
+  assert.equal(result.errors, undefined);
+  assert.equal(calls - before, 3, 'users/5 once, plus the orders and extra sources');
 });

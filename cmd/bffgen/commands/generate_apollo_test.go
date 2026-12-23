@@ -106,10 +106,110 @@ func TestRenderApolloFilesErrors(t *testing.T) {
 		})
 	}
 
-	config := apolloTestConfig(t, `[]`)
-	config["aggregates"] = []interface{}{map[string]interface{}{"name": "x"}}
-	if _, err := renderApolloFiles(config, nil); err == nil || !strings.Contains(err.Error(), "aggregates") {
-		t.Errorf("aggregates: got %v", err)
+}
+
+// apolloAggregateConfig returns a config with three backends and the given aggregates
+func apolloAggregateConfig(t *testing.T, aggregates string) map[string]interface{} {
+	t.Helper()
+	config := apolloTestConfig(t, `[
+	  {"name": "users", "baseUrl": "http://localhost:4001", "endpoints": [{"name": "get_user", "method": "GET", "path": "/users/:id"}]},
+	  {"name": "orders", "baseUrl": "http://localhost:4002", "timeout": 500},
+	  {"name": "reviews", "baseUrl": "http://localhost:4003"}
+	]`)
+	var list interface{}
+	if err := json.Unmarshal([]byte(aggregates), &list); err != nil {
+		t.Fatal(err)
+	}
+	config["aggregates"] = list
+	return config
+}
+
+func TestRenderApolloAggregates(t *testing.T) {
+	files, err := renderApolloFiles(apolloAggregateConfig(t, `[
+	  {"name": "dashboard", "exposeAs": "/api/dashboard/:id", "roles": ["user"], "sources": [
+	    {"backend": "users", "path": "/users/:id", "as": "user", "required": true},
+	    {"backend": "orders", "path": "/orders?userId=:id", "as": "orders"},
+	    {"backend": "reviews", "path": "/reviews/:id"}
+	  ]},
+	  {"exposeAs": "/api/overview", "sources": [{"backend": "orders", "path": "/orders"}]}
+	]`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, resolvers := files[graphqlSchemaGeneratedFile], files[graphqlResolversGeneratedFile]
+	for _, want := range []string{
+		"dashboard(id: ID!): DashboardAggregate",
+		"getApiOverview: GetApiOverviewAggregate", // no name: method + path; no arguments, no ()
+		"type DashboardAggregate {",
+		"  user: JSON\n",
+		`"GET /orders?userId=:id on orders"`,
+		"  reviews: JSON\n", // "as" defaults to the backend name
+		"  sources: JSON!\n",
+		`Requires one of the roles: user"`,
+	} {
+		if !strings.Contains(schema, want) {
+			t.Errorf("schema lacks %q:\n%s", want, schema)
+		}
+	}
+	for _, want := range []string{
+		"const { JSONScalar, endpointResolver, aggregateResolver } = require('../utils/graphql');",
+		"const ordersUpstream = createUpstream('orders', {", // a backend used only by aggregates
+		"timeout: 500,",
+		"      { as: 'user', upstream: usersUpstream, path: '/users/:id', required: true },\n",
+		"      { as: 'orders', upstream: ordersUpstream, path: '/orders?userId=:id', required: false },\n",
+		"    ], { params: ['id'], roles: ['user'] }),\n",
+		"getApiOverview: aggregateResolver([\n      { as: 'orders', upstream: ordersUpstream, path: '/orders', required: false }\n    ])\n",
+	} {
+		if !strings.Contains(resolvers, want) {
+			t.Errorf("resolvers lack %q:\n%s", want, resolvers)
+		}
+	}
+
+	// Aggregates only: no endpointResolver import (it would be an unused variable for ESLint)
+	only, err := renderApolloFiles(apolloTestConfig(t, `[{"name": "orders", "baseUrl": "http://localhost:4002"}]`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(only[graphqlResolversGeneratedFile], "const { JSONScalar } = require") {
+		t.Error("a config without fields must import only JSONScalar")
+	}
+	config := apolloAggregateConfig(t, `[{"name": "o", "exposeAs": "/api/o", "sources": [{"backend": "orders", "path": "/orders"}]}]`)
+	config["backends"] = config["backends"].([]interface{})[1:]
+	only, err = renderApolloFiles(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(only[graphqlResolversGeneratedFile], "const { JSONScalar, aggregateResolver } = require") {
+		t.Errorf("aggregates only must import aggregateResolver alone:\n%s", only[graphqlResolversGeneratedFile])
+	}
+}
+
+func TestRenderApolloAggregatesErrors(t *testing.T) {
+	agg := func(extra, sources string) string {
+		return `[{"name": "dash", "exposeAs": "/api/dash/:id"` + extra + `, "sources": [` + sources + `]}]`
+	}
+	src := `{"backend": "orders", "path": "/orders/:id"}`
+	cases := map[string]struct {
+		aggregates string
+		types      map[string]bool
+		want       string
+	}{
+		"dash in as":      {agg("", `{"backend": "orders", "path": "/o", "as": "my-orders"}`), nil, `source "my-orders" cannot be a GraphQL field`},
+		"sources as":      {agg("", `{"backend": "orders", "path": "/o", "as": "sources"}`), nil, `"sources" is reserved`},
+		"field taken":     {agg(`, "graphql": {"field": "getUser"}`, src), nil, "would both be the GraphQL field Query.getUser"},
+		"type taken":      {agg("", src), map[string]bool{"DashAggregate": true}, "its type DashAggregate is already defined"},
+		"type override":   {agg(`, "graphql": {"type": "Dash"}`, src), nil, "graphql.type is not available for aggregates"},
+		"unknown backend": {agg("", `{"backend": "nope", "path": "/x"}`), nil, `backend "nope" is not configured`},
+		"two types": {`[{"name": "a_b", "exposeAs": "/api/1", "sources": [{"backend": "orders", "path": "/o"}]},
+		  {"name": "aB", "exposeAs": "/api/2", "sources": [{"backend": "orders", "path": "/o"}]}]`, nil, "would both be the GraphQL field Query.aB"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := renderApolloFiles(apolloAggregateConfig(t, c.aggregates), c.types)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("got %v, want an error containing %q", err, c.want)
+			}
+		})
 	}
 }
 

@@ -1,6 +1,6 @@
 # Design: Apollo Server target (`nodejs-apollo`), v3.15
 
-Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-4 done). `bffgen init --lang
+Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-5 done). `bffgen init --lang
 nodejs-apollo` stops with "not available yet" until the acceptance criteria at the end pass
 (`BFFGEN_PREVIEW_APOLLO=1` lifts that for bffgen's own tests until then).
 
@@ -83,8 +83,10 @@ Apollo's CSRF prevention stays on (its default).
 - `HEAD` and `OPTIONS` endpoints cannot be fields (generate fails). Path parameters named `query`
   or `input` are refused, as are names GraphQL does not allow.
 - `exposeAs` is not used: the GraphQL API has one URL, `/graphql`.
-- Until step 5, `"aggregates"` make generate fail rather than serve them without the
-  partial-degradation behaviour the config asks for.
+- Aggregates keep `exposeAs` (it declares their parameters, and the same config works for the REST
+  targets). Field name: the aggregate `name` in camelCase, or `graphql.field`; without a name,
+  method + path. The type is `<Field>Aggregate`; a clash with a type in `schema.graphql` fails.
+  Each source's `as` must be a GraphQL name and not `sources`.
 - The `JSON` scalar is implemented in `src/utils/graphql.js` (no extra dependency).
 - Example: backend `users` with `GET /users/:id` (`get_user`) and aggregate `dashboard`
   (`/api/dashboard/:id`, sources `user`, `orders`) generate
@@ -111,9 +113,13 @@ type DashboardAggregate {
 - Per-request de-duplication: identical backend calls within one GraphQL operation (same backend,
   method, path, query) share one promise, held in the context. This is de-duplication, not batching:
   the config does not describe batch endpoints.
-- Aggregates resolve all sources in parallel with the existing `callSource()`; a required source that
-  fails makes the aggregate field null with an error; an optional source that fails is null in the data,
-  `"sources"` reports its code, and an error entry with the field path is added.
+- Aggregates resolve all sources in parallel (`aggregateResolver()` in `src/utils/graphql.js`, through
+  `request()`, so source calls share the per-request de-duplication with endpoint fields); a required
+  source that fails, or every source failing, makes the aggregate field null with that error; an
+  optional source that fails is null with its error at `[aggregate, source]`, and `sources` reports
+  `"ok"` or its code. The failed source is returned as an `Error` value, which graphql-js turns into
+  a field error, so no per-type resolvers are generated. Errors of sources the query does not
+  select are not reported (`sources` still shows them).
 
 ## Errors
 
