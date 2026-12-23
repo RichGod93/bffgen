@@ -1,6 +1,6 @@
 /**
  * HTTP client for backend services
- * Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as httpClient.js.bak.
  *
  * - Each attempt has its own timeout, covering the response body as well as the headers.
@@ -10,9 +10,92 @@
  *     UPSTREAM_TIMEOUT      the backend did not answer in time
  *     UPSTREAM_UNAVAILABLE  the backend could not be reached (connection refused, DNS, reset)
  *     UPSTREAM_ERROR        the backend answered with a 5xx status
+ * - Requests go through Node's http/https modules with one keep-alive connection pool per
+ *   protocol, shared by all backends. Redirects are returned to the caller, not followed.
+ *   Compressed bodies (gzip, deflate, br) are decoded.
  */
 
+const http = require('http');
+const https = require('https');
+const zlib = require('zlib');
 const logger = require('../utils/logger');
+
+const AGENTS = {
+  'http:': new http.Agent({ keepAlive: true }),
+  'https:': new https.Agent({ keepAlive: true })
+};
+
+const DECODERS = {
+  gzip: zlib.gunzipSync,
+  'x-gzip': zlib.gunzipSync,
+  deflate: zlib.inflateSync,
+  br: zlib.brotliDecompressSync
+};
+
+/**
+ * Response headers with the lookup the callers use: get(name) returns the value, or null.
+ * Repeated headers are joined with ", " (set-cookie values too).
+ */
+class ResponseHeaders {
+  constructor(raw) {
+    this.raw = raw;
+  }
+
+  get(name) {
+    const value = this.raw[name.toLowerCase()];
+    if (value === undefined) {
+      return null;
+    }
+    return Array.isArray(value) ? value.join(', ') : String(value);
+  }
+}
+
+function timeoutError(ms) {
+  const error = new Error(`no response within ${ms} ms`);
+  error.name = 'TimeoutError';
+  return error;
+}
+
+/**
+ * One HTTP exchange. Resolves to { status, headers, body } once the whole body is read; rejects
+ * with a TimeoutError when `timeout` ms pass first, or with the socket error.
+ */
+function exchange(url, { method, headers, body, timeout }) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const transport = target.protocol === 'https:' ? https : http;
+    const requestHeaders = { ...headers };
+    if (body !== undefined) {
+      requestHeaders['content-length'] = Buffer.byteLength(body);
+    }
+    const req = transport.request(target, { method, headers: requestHeaders, agent: AGENTS[target.protocol] });
+    const timer = setTimeout(() => req.destroy(timeoutError(timeout)), timeout);
+    const fail = (error) => {
+      clearTimeout(timer);
+      reject(error);
+    };
+    req.on('error', fail);
+    req.on('response', (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('error', fail);
+      res.on('end', () => {
+        clearTimeout(timer);
+        try {
+          let data = Buffer.concat(chunks);
+          const decode = DECODERS[String(res.headers['content-encoding'] || '').trim().toLowerCase()];
+          if (decode && data.length > 0) {
+            data = decode(data);
+          }
+          resolve({ status: res.statusCode, headers: new ResponseHeaders(res.headers), body: data });
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    req.end(body);
+  });
+}
 
 const RETRYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -85,13 +168,8 @@ class HttpClient {
     for (let attempt = 1; ; attempt++) {
       let error;
       try {
-        const response = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(this.timeout) });
-        // Read the body under the same timeout
-        const result = {
-          status: response.status,
-          headers: response.headers,
-          body: Buffer.from(await response.arrayBuffer())
-        };
+        // The timeout covers the response body as well as the headers
+        const result = await exchange(url, { method, headers, body, timeout: this.timeout });
         if (result.status < 500) {
           return result;
         }

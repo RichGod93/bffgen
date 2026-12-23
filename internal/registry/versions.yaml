@@ -55,7 +55,6 @@ nodejs-fastify:
   
   # Official Fastify Plugins
   "@fastify/cors": "11.4.3"
-  "@fastify/helmet": "13.2.1"
   "@fastify/rate-limit": "11.3.0"
   "@fastify/jwt": "10.2.9"
   # 11.x loads `cookie` with a dynamic import(), which Jest cannot run without --experimental-vm-modules
@@ -64,6 +63,9 @@ nodejs-fastify:
   "@fastify/swagger": "9.10.0"
   "@fastify/swagger-ui": "6.1.5"
   
+  # Security headers (helmet itself: built once at startup, see index.js)
+  helmet: "9.0.0"
+
   # Utilities
   fastify-plugin: "6.0.1"
   jsonwebtoken: "9.0.3"
