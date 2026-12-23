@@ -695,7 +695,7 @@ bffgen init my-bff \
 # Custom middleware
 bffgen init my-bff \
   --lang nodejs-express \
-  --middleware validation,logger
+  --middleware validation,requestId
 ```
 
 ### Generated Files Summary

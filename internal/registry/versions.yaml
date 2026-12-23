@@ -30,7 +30,6 @@ nodejs-express:
   # Utilities
   dotenv: "18.0.10"
   winston: "3.19.0"
-  morgan: "1.12.1"
   
   # API Documentation
   swagger-ui-express: "5.0.1"

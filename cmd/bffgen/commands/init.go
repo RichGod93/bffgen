@@ -203,7 +203,7 @@ func init() {
 	initCmd.Flags().StringP("lang", "l", "", "Programming language/runtime (go, nodejs-express, nodejs-fastify, nodejs-apollo, python-fastapi, go-graphql)")
 	initCmd.Flags().StringP("runtime", "r", "", "Programming language/runtime (go, nodejs-express, nodejs-fastify, nodejs-apollo, python-fastapi, go-graphql) - alias for --lang")
 	initCmd.Flags().StringP("framework", "f", "", "Framework (chi, echo, fiber for Go; express, fastify, apollo for Node.js; fastapi for Python; gqlgen for Go GraphQL)")
-	initCmd.Flags().String("middleware", "", "Comma-separated list of middleware to include (validation,logger,requestId,all,none)")
+	initCmd.Flags().String("middleware", "", "Comma-separated list of middleware to include (validation,requestId,all,none)")
 	initCmd.Flags().String("controller-type", "both", "Controller type for Node.js projects (basic,aggregator,both)")
 	initCmd.Flags().Bool("skip-tests", false, "Skip test file generation")
 	initCmd.Flags().Bool("skip-docs", false, "Skip API documentation generation")
