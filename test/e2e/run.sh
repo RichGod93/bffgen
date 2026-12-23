@@ -3,7 +3,10 @@
 # then lint, the project's own tests, a dependency audit, and the HTTP checks in checks.js
 # against the mock backends in mock.js.
 #
-#   test/e2e/run.sh <nodejs-express|nodejs-fastify|python-fastapi> <workdir>
+#   test/e2e/run.sh <nodejs-express|nodejs-fastify|python-fastapi|go-chi|go-echo|go-fiber> <workdir>
+#
+# Go targets only check that the project builds, vets and serves /health (the Go scaffold is a
+# minimal server; the HTTP checks in checks.js are for the Node.js and Python targets).
 #
 # BFFGEN   CLI to test (default: bffgen on PATH)
 # PYTHON   interpreter for the FastAPI virtualenv (default: python3)
@@ -44,7 +47,11 @@ mkdir -p "$work" && work="$(cd "$work" && pwd)"
 rm -rf "$work/app"
 pm="${PKG_MANAGER:-npm}"
 init_flags=()
-case "$lang" in nodejs-*) init_flags=(--pkg-manager "$pm" --skip-install) ;; esac
+init_lang="$lang"
+case "$lang" in
+  nodejs-*) init_flags=(--pkg-manager "$pm" --skip-install) ;;
+  go-*) init_lang=go; init_flags=(--framework "${lang#go-}") ;;
+esac
 # Node.js package manager commands; Yarn 4 runs through corepack (the release in "packageManager")
 yarn=(yarn); command -v corepack >/dev/null && yarn=(corepack yarn)
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -58,7 +65,7 @@ case "$pm" in
         audit=("${yarn[@]}" npm audit --environment production --severity high) ;;
   *) echo "unknown PKG_MANAGER $pm"; exit 2 ;;
 esac
-(cd "$work" && yes "" | head -n 50 | "$bffgen" init app --lang "$lang" --no-tui ${init_flags[@]+"${init_flags[@]}"} >"$work/init.log" 2>&1)
+(cd "$work" && yes "" | head -n 50 | "$bffgen" init app --lang "$init_lang" --no-tui ${init_flags[@]+"${init_flags[@]}"} >"$work/init.log" 2>&1)
 [ -d "$work/app" ] || { echo "FAIL  bffgen init"; cat "$work/init.log"; exit 1; }
 cd "$work/app" || exit 1
 
@@ -95,6 +102,16 @@ case "$lang" in
     step "production: refuses the .env placeholder secret" sh -c 'ENVIRONMENT=production .venv/bin/python -c "import config" 2>&1 | grep "JWT_SECRET is a bffgen placeholder"'
     start=(env JWT_SECRET=testsecret .venv/bin/uvicorn main:app --port "$port" --log-level warning)
     export NO_ENCODED_SLASH=1 # Starlette decodes %2F before routing
+    ;;
+  go-chi|go-echo|go-fiber)
+    step "bffgen generate" "$bffgen" generate
+    step "go mod tidy" go mod tidy
+    step "go build" go build -o "$work/server" .
+    step "go vet" go vet ./...
+    "$work/server" >"$work/server.log" 2>&1 & server=$!
+    trap 'kill $server 2>/dev/null' EXIT
+    step "serves /health" sh -c 'for _ in $(seq 100); do curl -fs localhost:8080/health >/dev/null && exit 0; sleep 0.2; done; exit 1'
+    exit $status
     ;;
   *) echo "unsupported language: $lang" >&2; exit 2 ;;
 esac

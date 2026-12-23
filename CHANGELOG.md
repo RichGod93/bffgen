@@ -35,6 +35,8 @@ the other two changes are in `src/index.js`, which bffgen does not overwrite.
   projects, starting at the one that launched bffgen. Skipped when `--pkg-manager` is given.
 - `CITATION.cff`, Zenodo DOI badge and a "Citing bffgen" section in the README.
 - e2e checks: backend redirect passed through, gzip-compressed backend body decoded.
+- CI: the Go targets (chi, echo, fiber) are now generated, built, vetted and started (`/health`) on
+  every pull request, next to the Node.js and Python end-to-end runs.
 
 ### Removed
 - **`--middleware logger`** and `morgan`: the generated `src/middleware/logger.js` was never loaded
@@ -46,6 +48,9 @@ the other two changes are in `src/index.js`, which bffgen does not overwrite.
 - TUI: Esc returns to the screen actually shown before (from CORS it always went to the Go framework
   screen).
 - `update-deps`: versions of scoped npm packages (`@scope/name`) were never cached.
+- TUI: typing `q` in the CORS origins field quit `init`; `q` now quits only on the selection screens.
+- `init` reported "Go: Not installed" on machines with Go (it ran `go --version`; Go's command is
+  `go version`).
 - Express error handler: stale `eslint-disable` comment (the only ESLint warning in new projects).
 
 ## [3.12.0] - 2026-12-22

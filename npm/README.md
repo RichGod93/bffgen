@@ -9,6 +9,7 @@ listing your backend services.
 [![Total downloads](https://img.shields.io/npm/dt/bffgen.svg?label=total%20downloads)](https://npm-stat.com/charts.html?package=bffgen)
 [![CI](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml/badge.svg)](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/RichGod93/bffgen/blob/master/LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25527285.svg)](https://doi.org/10.5281/zenodo.25527285)
 
 ## Quick start
 
@@ -34,7 +35,7 @@ Or install it globally (`npm install -g bffgen`, `pnpm add -g bffgen`), then run
 ## Package managers
 
 A new Node.js project uses the package manager that ran bffgen (`pnpm dlx`, `yarn dlx`, `npx`), or
-the one given with `--pkg-manager npm|pnpm|yarn`. bffgen installs the dependencies after `init`
+the one given with `--pkg-manager npm|pnpm|yarn`; the interactive `bffgen init` asks. bffgen installs the dependencies after `init`
 (`--skip-install` to skip) and writes the scripts, README, Dockerfile and CI workflow for it.
 pnpm and Yarn projects pin the release in package.json `"packageManager"`, which corepack reads;
 Yarn projects are Yarn 4 with `nodeLinker: node-modules`. Dependencies are pinned to exact versions.
@@ -96,6 +97,8 @@ See [Generated routes](https://github.com/RichGod93/bffgen/blob/master/docs/NODE
 
 - JWT authentication middleware, rate limiting, CORS and Helmet security headers
 - `/health` endpoint and graceful shutdown
+- Backend calls with per-backend timeout, retries (idempotent methods), circuit breaker and RFC 9110
+  error codes (504/503/502), over keep-alive connections
 - Logging: Pino (JSON) for Fastify; for Express one line per request, plus a Winston logger in `src/utils/logger.js`
 - Swagger UI at `/api-docs` for `docs/openapi.json`, which `bffgen generate` writes from the config (off in production unless `API_DOCS=true`)
 - ESLint 10 and Jest set up: a fresh project passes `lint` and `test` with npm, pnpm and Yarn
@@ -146,6 +149,11 @@ If that package is missing (for example after `--omit=optional` or `--no-optiona
 downloads the binary from the matching [GitHub release](https://github.com/RichGod93/bffgen/releases),
 checks its SHA-256 against the release's `checksums.txt`, and caches it. `BFFGEN_BINARY=/path/to/bffgen`
 uses a binary you provide. Or install with Go: `go install github.com/RichGod93/bffgen/v3/cmd/bffgen@latest`.
+
+## Citing bffgen
+
+bffgen is archived on Zenodo: [10.5281/zenodo.25527285](https://doi.org/10.5281/zenodo.25527285)
+(all versions; see [CITATION.cff](https://github.com/RichGod93/bffgen/blob/master/CITATION.cff)).
 
 ## Links
 

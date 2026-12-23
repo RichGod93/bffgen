@@ -202,7 +202,7 @@ Plug'n'Play.
 ### Package managers
 
 Node.js projects use the package manager that ran bffgen (`npx`, `pnpm dlx`, `yarn dlx`), else npm;
-`--pkg-manager npm|pnpm|yarn` chooses one. bffgen then installs the dependencies (`--skip-install`
+`--pkg-manager npm|pnpm|yarn` chooses one, and the interactive `bffgen init` asks (starting at that default). bffgen then installs the dependencies (`--skip-install`
 to skip) and writes its commands into the package.json scripts, README, Dockerfile and CI workflow.
 
 | | npm | pnpm | Yarn 4 |

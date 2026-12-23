@@ -22,8 +22,12 @@ func CheckTool(name, command string) *ToolInfo {
 		Command: command,
 	}
 
-	// Try to get version
-	cmd := exec.Command(command, "--version")
+	// Try to get version ("go version": go has no --version flag)
+	versionArg := "--version"
+	if command == "go" {
+		versionArg = "version"
+	}
+	cmd := exec.Command(command, versionArg)
 	output, err := cmd.CombinedOutput()
 
 	if err != nil {

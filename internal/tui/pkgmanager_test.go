@@ -87,3 +87,19 @@ func TestNoPackageManagerScreenForGo(t *testing.T) {
 		t.Fatalf("Go: PackageManager() = %q, want \"\"", m.PackageManager())
 	}
 }
+
+func TestQIsTextOnCORSScreen(t *testing.T) {
+	m := selectLanguage(t, NewModel("app").WithPackageManager("npm", "npm"), scaffolding.LanguageNodeExpress)
+	if m.currentScreen != ScreenCORS {
+		t.Fatalf("screen = %d, want CORS", m.currentScreen)
+	}
+	for _, k := range []string{"a", "q", "b"} {
+		m = press(t, m, k)
+	}
+	if m.cancelled || m.textInput.Value() != "aqb" {
+		t.Fatalf("typing on CORS: cancelled=%v value=%q; want false, aqb", m.cancelled, m.textInput.Value())
+	}
+	if m = press(t, NewModel("app"), "q"); !m.cancelled {
+		t.Fatal("q on the language screen should still quit")
+	}
+}

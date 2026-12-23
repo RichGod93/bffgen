@@ -155,9 +155,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Global shortcuts
 	switch msg.String() {
-	case "ctrl+c", "q":
+	case "ctrl+c":
 		m.cancelled = true
 		return m, tea.Quit
+	case "q":
+		// On the CORS screen q is text being typed, not a shortcut
+		if m.currentScreen != ScreenCORS {
+			m.cancelled = true
+			return m, tea.Quit
+		}
 
 	case "esc":
 		if m.currentScreen > ScreenLanguage {
