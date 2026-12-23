@@ -25,6 +25,8 @@ func (m Model) View() string {
 		screen = m.viewLanguageSelection()
 	case ScreenFramework:
 		screen = m.viewFrameworkSelection()
+	case ScreenPackageManager:
+		screen = m.viewPackageManagerSelection()
 	case ScreenCORS:
 		screen = m.viewCORSConfig()
 	case ScreenArchitecture:
@@ -92,6 +94,23 @@ func (m Model) viewFrameworkSelection() string {
 			b.WriteString(UnselectedItemStyle.Render("  "+fw.description) + "\n")
 		} else {
 			b.WriteString(UnselectedItemStyle.Render(fw.name) + "\n")
+		}
+	}
+
+	return BaseStyle.Render(b.String())
+}
+
+// viewPackageManagerSelection renders the Node.js package manager selection screen
+func (m Model) viewPackageManagerSelection() string {
+	var b strings.Builder
+	b.WriteString(RenderHeader("Select Package Manager", "Installs dependencies and writes the lockfile"))
+
+	for i, pm := range PackageManagers {
+		if i == m.cursor {
+			b.WriteString(SelectedItemStyle + pm.Name + "\n")
+			b.WriteString(UnselectedItemStyle.Render("  "+pm.Description) + "\n")
+		} else {
+			b.WriteString(UnselectedItemStyle.Render(pm.Name) + "\n")
 		}
 	}
 
@@ -192,6 +211,9 @@ func (m Model) viewConfirmation() string {
 
 	b.WriteString(fmt.Sprintf("Project: %s\n", SuccessStyle.Render(m.projectName)))
 	b.WriteString(fmt.Sprintf("Language: %s (%s)\n", m.langType, m.framework))
+	if m.isNode() && m.nodePM != "" {
+		b.WriteString(fmt.Sprintf("Package manager: %s\n", m.nodePM))
+	}
 	b.WriteString(fmt.Sprintf("CORS Origins: %s\n", strings.Join(m.corsOrigins, ", ")))
 
 	archName := map[string]string{
@@ -225,6 +247,10 @@ func (m Model) viewPreviewPanel() string {
 		b.WriteString(fmt.Sprintf("🔧 Framework: %s\n", m.framework))
 	}
 
+	if m.isNode() && m.nodePM != "" {
+		b.WriteString(fmt.Sprintf("📦 Package manager: %s\n", m.nodePM))
+	}
+
 	if len(m.corsOrigins) > 0 {
 		b.WriteString(fmt.Sprintf("🌐 CORS: %d origins\n", len(m.corsOrigins)))
 	}
@@ -243,7 +269,7 @@ func (m Model) viewPreviewPanel() string {
 	}
 
 	// Progress indicator
-	totalSteps := 7
+	totalSteps := 8
 	currentStep := int(m.currentScreen) + 1
 	if currentStep > totalSteps {
 		currentStep = totalSteps

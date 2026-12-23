@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/RichGod93/bffgen/v3/internal/pkgmanager"
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
 	"github.com/RichGod93/bffgen/v3/internal/tui"
 	"github.com/RichGod93/bffgen/v3/internal/types"
@@ -11,28 +12,35 @@ import (
 )
 
 // runTUI launches the interactive TUI and returns collected configuration
-func runTUI(projectName string) (scaffolding.LanguageType, string, []string, string, []types.BackendService, string, bool) {
+// runTUI runs the interactive setup. presetPM is the --pkg-manager flag (skips the package-manager
+// step when set); the package manager chosen in the TUI is returned last ("" if none was asked).
+func runTUI(projectName, presetPM string) (scaffolding.LanguageType, string, []string, string, []types.BackendService, string, bool, string) {
 	// Check if running in a TTY
 	if !isTerminal() {
 		fmt.Println("⚠️  TUI mode requires a terminal. Falling back to prompts...")
-		return scaffolding.LanguageGo, "chi", nil, "", nil, "", false
+		return scaffolding.LanguageGo, "chi", nil, "", nil, "", false, ""
 	}
 
-	model := tui.NewModel(projectName)
+	defaultPM := pkgmanager.FromUserAgent(os.Getenv("npm_config_user_agent"))
+	if defaultPM == "" {
+		defaultPM = pkgmanager.NPM
+	}
+	model := tui.NewModel(projectName).WithPackageManager(presetPM, defaultPM)
 	p := tea.NewProgram(model, tea.WithAltScreen())
 
 	finalModel, err := p.Run()
 	if err != nil {
 		fmt.Printf("⚠️  TUI error: %v. Falling back to prompts...\n", err)
-		return scaffolding.LanguageGo, "chi", nil, "", nil, "", false
+		return scaffolding.LanguageGo, "chi", nil, "", nil, "", false, ""
 	}
 
 	// Extract results from final model
 	if m, ok := finalModel.(tui.Model); ok {
-		return m.GetResults()
+		lang, framework, cors, arch, services, routes, done := m.GetResults()
+		return lang, framework, cors, arch, services, routes, done, m.PackageManager()
 	}
 
-	return scaffolding.LanguageGo, "chi", nil, "", nil, "", false
+	return scaffolding.LanguageGo, "chi", nil, "", nil, "", false, ""
 }
 
 // isTerminal checks if we're running in a real terminal

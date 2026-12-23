@@ -75,9 +75,10 @@ var initCmd = &cobra.Command{
 
 		// Use TUI by default when no language/runtime flags are set and --no-tui is not specified
 		useTUI := langFlag == "" && runtimeFlag == "" && !noTUI
+		tuiPM := ""
 		if useTUI {
 			var ok bool
-			languageType, framework, corsOriginsList, _, backendServices, _, ok = runTUI(projectName)
+			languageType, framework, corsOriginsList, _, backendServices, _, ok, tuiPM = runTUI(projectName, pkgManager)
 			if !ok {
 				fmt.Println("\n⚠️  Project initialization cancelled.")
 				os.Exit(0)
@@ -126,6 +127,9 @@ var initCmd = &cobra.Command{
 			case !isNodeLanguage(languageType) && languageType != scaffolding.LanguagePythonFastAPI:
 				HandleError(fmt.Errorf("--pkg-manager is not used for %s projects", languageType), "package manager")
 			}
+		}
+		if nodeFlag == "" && tuiPM != "" && isNodeLanguage(languageType) {
+			nodeFlag = tuiPM // chosen in the TUI
 		}
 		nodePM, pmErr := nodePackageManager(nodeFlag)
 		if pmErr != nil {

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 
+	"github.com/RichGod93/bffgen/v3/internal/pkgmanager"
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
 	"github.com/RichGod93/bffgen/v3/internal/types"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -15,6 +16,7 @@ type Screen int
 const (
 	ScreenLanguage Screen = iota
 	ScreenFramework
+	ScreenPackageManager
 	ScreenCORS
 	ScreenArchitecture
 	ScreenServices
@@ -38,6 +40,10 @@ type Model struct {
 	architecture string // "1", "2", or "3"
 	services     []types.BackendService
 	routeOption  string
+	// Node.js package manager: chosen on ScreenPackageManager, or preset (--pkg-manager)
+	nodePM        string
+	nodePMPreset  bool
+	nodePMDefault string
 
 	// UI State
 	textInput     textinput.Model
@@ -67,6 +73,54 @@ func NewModel(projectName string) Model {
 		services:      []types.BackendService{},
 		width:         80,
 		height:        24,
+	}
+}
+
+// PackageManagers are the Node.js package managers offered, in display order
+var PackageManagers = []struct{ Name, Description string }{
+	{pkgmanager.NPM, "Bundled with Node.js"},
+	{pkgmanager.PNPM, "Fast, disk-efficient (pinned release via corepack)"},
+	{pkgmanager.Yarn, "Yarn 4 (pinned release via corepack)"},
+}
+
+// WithPackageManager configures the package-manager step. A non-empty preset (from --pkg-manager)
+// skips the step; otherwise the list starts at def (e.g. the manager that launched bffgen).
+func (m Model) WithPackageManager(preset, def string) Model {
+	m.nodePMPreset = preset != ""
+	m.nodePM = preset
+	m.nodePMDefault = def
+	return m
+}
+
+// PackageManager returns the Node.js package manager chosen in the TUI ("" if none was asked)
+func (m Model) PackageManager() string {
+	if m.nodePMPreset {
+		return ""
+	}
+	return m.nodePM
+}
+
+// isNode reports whether the selected runtime is a Node.js target with a package manager
+func (m Model) isNode() bool {
+	return m.langType == scaffolding.LanguageNodeExpress || m.langType == scaffolding.LanguageNodeFastify
+}
+
+// previousScreen is the screen Esc returns to: the one shown before the current one
+func (m Model) previousScreen() Screen {
+	switch m.currentScreen {
+	case ScreenFramework, ScreenPackageManager:
+		return ScreenLanguage
+	case ScreenCORS:
+		switch {
+		case m.langType == scaffolding.LanguageGo:
+			return ScreenFramework
+		case m.isNode() && !m.nodePMPreset:
+			return ScreenPackageManager
+		default:
+			return ScreenLanguage
+		}
+	default:
+		return m.currentScreen - 1
 	}
 }
 
@@ -107,7 +161,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "esc":
 		if m.currentScreen > ScreenLanguage {
-			m.currentScreen--
+			m.currentScreen = m.previousScreen()
 			m.resetCursor()
 			return m, nil
 		}
@@ -119,6 +173,8 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleLanguageScreen(msg)
 	case ScreenFramework:
 		return m.handleFrameworkScreen(msg)
+	case ScreenPackageManager:
+		return m.handlePackageManagerScreen(msg)
 	case ScreenCORS:
 		return m.handleCORSScreen(msg)
 	case ScreenArchitecture:
@@ -154,10 +210,18 @@ func (m Model) handleLanguageScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.langType = selectedLang.Type
 		m.framework = selectedLang.Framework
 
-		// If Go, need framework selection
+		// Go needs a framework, Node.js a package manager (unless --pkg-manager set it)
 		if m.langType == scaffolding.LanguageGo {
 			m.currentScreen = ScreenFramework
 			m.resetCursor()
+		} else if m.isNode() && !m.nodePMPreset {
+			m.currentScreen = ScreenPackageManager
+			m.cursor = 0
+			for i, pm := range PackageManagers {
+				if pm.Name == m.nodePMDefault {
+					m.cursor = i
+				}
+			}
 		} else {
 			m.currentScreen = ScreenCORS
 			m.resetCursor()
@@ -183,6 +247,29 @@ func (m Model) handleFrameworkScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		m.framework = frameworks[m.cursor]
+		m.currentScreen = ScreenCORS
+		m.resetCursor()
+		m.textInput.SetValue("")
+		m.textInput.Focus()
+		return m, textinput.Blink
+	}
+
+	return m, nil
+}
+
+// handlePackageManagerScreen handles Node.js package manager selection
+func (m Model) handlePackageManagerScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "down", "j":
+		if m.cursor < len(PackageManagers)-1 {
+			m.cursor++
+		}
+	case "enter":
+		m.nodePM = PackageManagers[m.cursor].Name
 		m.currentScreen = ScreenCORS
 		m.resetCursor()
 		m.textInput.SetValue("")
