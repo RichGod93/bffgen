@@ -98,6 +98,13 @@ releasing the next patch version.
   create and approve pull requests*, so the weekly `update-deps.yml` can open its pull request. Without
   it the workflow pushes the `deps/versions-<date>` branch and links it in the run summary.
 
+## npm README
+
+`npm/README.md` is the npm package page. Its tagline and "What you get" list are copies of the
+blocks between `<!-- readme:begin:NAME -->` and `<!-- readme:end:NAME -->` in `README.md`: edit them
+in `README.md`, then run `node scripts/sync-readme.js`. CI and `scripts/check-release.sh` run it with
+`--check`. Shared blocks must use absolute links, because npm does not resolve repository paths.
+
 ## README demo
 
 `docs/demo/demo.gif` is recorded from `docs/demo/demo.tape` with [VHS](https://github.com/charmbracelet/vhs)

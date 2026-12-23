@@ -108,8 +108,10 @@ func runUpdateDeps(cmd *cobra.Command, args []string) error {
 	npmClient := registry.NewNPMClient()
 	pypiClient := registry.NewPyPIClient()
 	lookup := func(rt, pkg string) (string, error) {
-		// Cached per minimum age, so a pick made under another --min-age is not reused
-		cacheKey := fmt.Sprintf("%s@min-age-%dd", rt, updateMinAge)
+		// Cached per minimum age, so a pick made under another --min-age is not reused. "v2": entries
+		// hold one version; bffgen <= 3.13 cached Python ranges (">=0.29.0,<1.0.0") under the old key,
+		// which the planner skipped, so updates went unreported until the entry expired.
+		cacheKey := fmt.Sprintf("%s@min-age-%dd@v2", rt, updateMinAge)
 		if cache != nil {
 			if v, ok := cache.Get(cacheKey, pkg); ok {
 				return v, nil

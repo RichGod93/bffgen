@@ -1,9 +1,11 @@
 # bffgen
 
+<!-- readme:begin:intro -->
 **Generate a Backend-for-Frontend from a config file.** bffgen scaffolds a BFF in **Node.js (Express or
 Fastify)** or **Python (FastAPI)** that proxies and aggregates your backend services, with JWT auth and
 roles, rate limiting, timeouts, retries and circuit breakers already wired in. Edit `bffgen.config.json`,
 run `bffgen generate`, and your own code survives regeneration.
+<!-- readme:end:intro -->
 
 [![CI](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml/badge.svg)](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/bffgen.svg)](https://www.npmjs.com/package/bffgen)
@@ -20,6 +22,7 @@ cd my-bff && npm run dev     # or pnpm dev / yarn dev
 curl localhost:8080/health
 ```
 
+<!-- readme:begin:features -->
 **What you get** (Express and Fastify; FastAPI has the same routing, auth and resilience):
 
 - **Routes from config**: each endpoint in `bffgen.config.json` becomes a proxy route with path
@@ -33,6 +36,7 @@ curl localhost:8080/health
   check, graceful shutdown; optional Dockerfile and CI workflow.
 - **Safe regeneration**: `bffgen generate` keeps files you edited (`--force` to overwrite, with a backup);
   same config, same output.
+<!-- readme:end:features -->
 
 Go support is experimental (a Chi proxy server; see [Go (experimental)](#go-experimental)).
 
@@ -113,9 +117,7 @@ cd my-go-bff && go mod tidy && go run .
 - **Go (experimental)** - Chi proxy server with CORS and a health check; no auth, rate limiting or resilience yet. Echo and Fiber are accepted but generate the Chi server
 - **Node.js Express** - Popular, flexible web framework
 - **Node.js Fastify** - Fast, schema-based framework
-- **Node.js Apollo GraphQL** - GraphQL server with Apollo
 - **Python FastAPI** - Modern, async Python web framework with automatic API docs
-- **Go gqlgen GraphQL** - Type-safe GraphQL for Go
 - **Template-Based Generation** - Embedded templates for consistency
 - **Auto-Detection** - Commands detect project type automatically
 - **Language-Specific Optimization** - Tailored code generation for each runtime

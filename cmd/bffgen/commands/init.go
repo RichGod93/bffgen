@@ -88,15 +88,21 @@ var initCmd = &cobra.Command{
 		// Determine language from flags if not using TUI
 		if !useTUI {
 			if langFlag != "" {
+				if reason, ok := scaffolding.UnavailableLanguageReason(langFlag); ok {
+					HandleError(fmt.Errorf("--lang %s: %s. Supported: %s", langFlag, reason, scaffolding.SupportedLanguageNames), "language validation")
+				}
 				if !scaffolding.IsValidLanguage(langFlag) {
-					HandleError(fmt.Errorf("invalid language '%s'. Supported: go, nodejs-express, nodejs-fastify, nodejs-apollo, python-fastapi, go-graphql", langFlag), "language validation")
+					HandleError(fmt.Errorf("invalid language '%s'. Supported: %s", langFlag, scaffolding.SupportedLanguageNames), "language validation")
 				}
 				languageType = scaffolding.LanguageType(langFlag)
 				config := scaffolding.GetLanguageConfig(languageType)
 				framework = config.Framework
 			} else if runtimeFlag != "" {
+				if reason, ok := scaffolding.UnavailableLanguageReason(runtimeFlag); ok {
+					HandleError(fmt.Errorf("--runtime %s: %s. Supported: %s", runtimeFlag, reason, scaffolding.SupportedLanguageNames), "runtime validation")
+				}
 				if !scaffolding.IsValidLanguage(runtimeFlag) {
-					HandleError(fmt.Errorf("invalid runtime '%s'. Supported: go, nodejs-express, nodejs-fastify, nodejs-apollo, python-fastapi, go-graphql", runtimeFlag), "runtime validation")
+					HandleError(fmt.Errorf("invalid runtime '%s'. Supported: %s", runtimeFlag, scaffolding.SupportedLanguageNames), "runtime validation")
 				}
 				languageType = scaffolding.LanguageType(runtimeFlag)
 				config := scaffolding.GetLanguageConfig(languageType)
@@ -191,15 +197,15 @@ var initCmd = &cobra.Command{
 }
 
 func init() {
-	initCmd.Flags().StringP("lang", "l", "", "Programming language/runtime (go, nodejs-express, nodejs-fastify, nodejs-apollo, python-fastapi, go-graphql)")
-	initCmd.Flags().StringP("runtime", "r", "", "Programming language/runtime (go, nodejs-express, nodejs-fastify, nodejs-apollo, python-fastapi, go-graphql) - alias for --lang")
+	initCmd.Flags().StringP("lang", "l", "", "Programming language/runtime ("+scaffolding.SupportedLanguageNames+")")
+	initCmd.Flags().StringP("runtime", "r", "", "Programming language/runtime ("+scaffolding.SupportedLanguageNames+") - alias for --lang")
 	initCmd.Flags().StringP("framework", "f", "", "Framework (chi, echo, fiber for Go; express, fastify, apollo for Node.js; fastapi for Python; gqlgen for Go GraphQL)")
 	initCmd.Flags().String("middleware", "", "Comma-separated list of middleware to include (validation,requestId,all,none)")
 	initCmd.Flags().String("controller-type", "both", "Controller type for Node.js projects (basic,aggregator,both)")
 	initCmd.Flags().Bool("skip-tests", false, "Skip test file generation")
 	initCmd.Flags().Bool("skip-docs", false, "Skip API documentation generation")
 	initCmd.Flags().Bool("no-tui", false, "Disable interactive Terminal UI and use traditional prompts instead")
-	initCmd.Flags().StringP("template", "t", "", "Use a project template (e.g., graphql-api, auth, ecommerce)")
+	initCmd.Flags().StringP("template", "t", "", "Use an installed project template (see 'bffgen template list' and 'bffgen template install')")
 
 	initCmd.Flags().String("pkg-manager", "", "Package manager: npm, pnpm or yarn for Node.js (default: the one running bffgen, else npm); pip or poetry for Python (default: pip)")
 	initCmd.Flags().Bool("skip-install", false, "Do not install dependencies after creating a Node.js project")

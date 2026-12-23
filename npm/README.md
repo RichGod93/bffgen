@@ -1,8 +1,11 @@
 # bffgen
 
-**Generate a Backend-for-Frontend from a config file.** Scaffold a BFF in **Node.js (Express or
+<!-- readme:begin:intro -->
+**Generate a Backend-for-Frontend from a config file.** bffgen scaffolds a BFF in **Node.js (Express or
 Fastify)** or **Python (FastAPI)** that proxies and aggregates your backend services, with JWT auth and
-roles, rate limiting, timeouts, retries and circuit breakers already wired in. Go support is experimental.
+roles, rate limiting, timeouts, retries and circuit breakers already wired in. Edit `bffgen.config.json`,
+run `bffgen generate`, and your own code survives regeneration.
+<!-- readme:end:intro -->
 
 [![npm version](https://img.shields.io/npm/v/bffgen.svg)](https://www.npmjs.com/package/bffgen)
 [![Monthly downloads](https://img.shields.io/npm/dm/bffgen.svg)](https://npm-stat.com/charts.html?package=bffgen)
@@ -36,6 +39,24 @@ cd my-bff && go mod tidy && go run .
 ```
 
 Or install it globally (`npm install -g bffgen`, `pnpm add -g bffgen`), then run `bffgen init …`.
+
+<!-- readme:begin:features -->
+**What you get** (Express and Fastify; FastAPI has the same routing, auth and resilience):
+
+- **Routes from config**: each endpoint in `bffgen.config.json` becomes a proxy route with path
+  parameters, query strings and safe headers forwarded.
+- **Aggregation**: one endpoint that calls several backends in parallel; optional sources degrade to
+  `null` instead of failing the response.
+- **Auth**: JWT verification (401) and per-endpoint roles (403).
+- **Resilience**: per-backend timeout, retries for idempotent methods, a circuit breaker, and RFC 9110
+  errors (504 timeout, 503 unavailable, 502 bad upstream).
+- **A project that passes its own checks**: ESLint, Jest tests, Helmet, CORS, rate limiting, health
+  check, graceful shutdown; optional Dockerfile and CI workflow.
+- **Safe regeneration**: `bffgen generate` keeps files you edited (`--force` to overwrite, with a backup);
+  same config, same output.
+<!-- readme:end:features -->
+
+Go support is experimental (a Chi proxy server with CORS and a health check).
 
 ## Package managers
 

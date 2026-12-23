@@ -32,6 +32,8 @@ for key in version bffgen_version; do
   [ "$got" = "$version" ] || err "internal/registry/versions.yaml metadata.$key is '$got', expected $version"
 done
 
+node scripts/sync-readme.js --check || err "npm/README.md differs from README.md; run: node scripts/sync-readme.js"
+
 if ! grep -Eq "^## \[$version\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
   err "CHANGELOG.md has no '## [$version] - YYYY-MM-DD' section"
 elif grep -q "TODO: describe the user-facing change" CHANGELOG.md; then

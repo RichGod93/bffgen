@@ -8,9 +8,9 @@
 # Update with: bffgen update-deps
 
 metadata:
-  version: "3.14.2"
+  version: "3.14.3"
   last_updated: "2026-12-23T00:00:00Z"
-  bffgen_version: "3.14.2"
+  bffgen_version: "3.14.3"
 
 # Node.js Express Runtime
 nodejs-express:
@@ -44,7 +44,7 @@ nodejs-express:
   eslint: "10.17.0"
   "@eslint/js": "10.0.1"
   globals: "17.15.0"
-  "@babel/plugin-transform-modules-commonjs": "7.29.17"
+  "@babel/plugin-transform-modules-commonjs": "8.1.5"
   prettier: "3.10.3"
 
 # Node.js Fastify Runtime
@@ -81,7 +81,7 @@ nodejs-fastify:
   eslint: "10.17.0"
   "@eslint/js": "10.0.1"
   globals: "17.15.0"
-  "@babel/plugin-transform-modules-commonjs": "7.29.17"
+  "@babel/plugin-transform-modules-commonjs": "8.1.5"
   prettier: "3.10.3"
 
 # Node.js Apollo GraphQL Runtime
@@ -123,7 +123,7 @@ python-fastapi:
   slowapi: ">=0.1.10,<0.2.0"
   
   # HTTP Client
-  httpx: ">=0.28.0,<0.29.0"
+  httpx: ">=0.29.0,<0.30.0"
   
   # Caching
   redis: ">=8.2.1,<9.0.0"

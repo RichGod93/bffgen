@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.14.3] - 2026-12-23
+
+### Changed
+- `bffgen init` no longer offers the GraphQL targets. `--lang nodejs-apollo` and `--lang go-graphql`
+  generated an almost empty project (`bff.config.yaml` and a README); they now stop with "not
+  available yet" and create nothing. An Apollo Server target that reuses the Node.js runtime is
+  planned; see `docs/GRAPHQL_SUPPORT.md`, which no longer describes features that were never generated.
+- Generated Node.js `.env.example`: removed `ENCRYPTION_KEY`, which no generated code reads.
+  `REDIS_URL` is commented out and described correctly: only the optional cache
+  (`src/utils/cache-manager.js`, `npm run cache:clear`) uses it; rate limiting is in memory.
+- Dependencies of generated projects: `@babel/plugin-transform-modules-commonjs` 8.1.5 (Express,
+  Fastify; Jest keeps its own Babel 7), `httpx` 0.29 (FastAPI). `@fastify/cookie` stays on 10: 11 loads
+  `cookie` with a dynamic `import()` that Jest cannot run. Checked with the end-to-end suite for
+  Express and Fastify (npm, pnpm, Yarn) and FastAPI.
+- `docs/QUICK_REFERENCE.md`: environment variables match the generated projects (Go reads none yet).
+
+### Fixed
+- `bffgen update-deps` could miss Python updates for up to a day after upgrading from bffgen 3.13:
+  version picks cached by 3.13 were ranges, which the planner skipped. The cache key is versioned.
+- `bffgen template --help` listed `list`, `show` and `install` twice.
+- `bffgen init --help` named templates (`graphql-api`, `auth`, `ecommerce`) that `--template` cannot
+  find; it now points to `bffgen template list` and `bffgen template install`.
+- The (unused) Apollo `.env` template had `PORT` and `NODE_ENV` on one line.
+
+### Added
+- `scripts/sync-readme.js`: the tagline and "What you get" list of the npm package page are copied
+  from `README.md`; CI and `scripts/check-release.sh` fail when they differ (`--check`). The npm page
+  now has the "What you get" list.
+
 ## [3.14.2] - 2026-12-23
 
 ### Changed
