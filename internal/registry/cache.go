@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -41,7 +42,7 @@ func NewVersionCache() (*VersionCache, error) {
 
 // Get retrieves a cached version if it exists and is not expired
 func (c *VersionCache) Get(runtime, packageName string) (string, bool) {
-	cacheFile := filepath.Join(c.cacheDir, fmt.Sprintf("%s_%s.json", runtime, packageName))
+	cacheFile := c.file(runtime, packageName)
 
 	data, err := os.ReadFile(cacheFile)
 	if err != nil {
@@ -73,7 +74,7 @@ func (c *VersionCache) Set(runtime, packageName, version string) error {
 		return fmt.Errorf("failed to marshal cache entry: %w", err)
 	}
 
-	cacheFile := filepath.Join(c.cacheDir, fmt.Sprintf("%s_%s.json", runtime, packageName))
+	cacheFile := c.file(runtime, packageName)
 	if err := os.WriteFile(cacheFile, data, 0644); err != nil {
 		return fmt.Errorf("failed to write cache file: %w", err)
 	}
@@ -115,4 +116,11 @@ func (c *VersionCache) ClearExpired() error {
 	}
 
 	return nil
+}
+
+// file is the cache file of one package. Scoped npm names ("@scope/pkg") contain a slash,
+// which would point into a directory that does not exist, so it is replaced.
+func (c *VersionCache) file(runtime, packageName string) string {
+	name := strings.NewReplacer("/", "__", "\\", "__").Replace(fmt.Sprintf("%s_%s.json", runtime, packageName))
+	return filepath.Join(c.cacheDir, name)
 }

@@ -99,3 +99,48 @@ func (c *NPMClient) FetchAllVersions(packages []string) (map[string]string, erro
 
 	return versions, nil
 }
+
+// npmPackument is the part of a package's full registry document that GetSettledVersion reads
+type npmPackument struct {
+	DistTags map[string]string `json:"dist-tags"`
+	Time     map[string]string `json:"time"`
+	Versions map[string]struct {
+		Deprecated interface{} `json:"deprecated"`
+	} `json:"versions"`
+}
+
+// GetSettledVersion returns the newest stable version of an npm package that was published at
+// least minAge ago, is not deprecated and is not above the "latest" tag (see pickSettled).
+func (c *NPMClient) GetSettledVersion(packageName string, minAge time.Duration) (string, error) {
+	url := fmt.Sprintf("%s/%s", c.baseURL, packageName)
+	resp, err := c.client.Get(url)
+	if err != nil {
+		return "", fmt.Errorf("failed to fetch package %s: %w", packageName, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("npm registry returned status %d for package %s", resp.StatusCode, packageName)
+	}
+	var doc npmPackument
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return "", fmt.Errorf("failed to decode package info for %s: %w", packageName, err)
+	}
+
+	releases := make([]release, 0, len(doc.Versions))
+	for version, meta := range doc.Versions {
+		published, _ := time.Parse(time.RFC3339, doc.Time[version])
+		deprecated := false
+		switch d := meta.Deprecated.(type) {
+		case string:
+			deprecated = d != ""
+		case bool:
+			deprecated = d
+		}
+		releases = append(releases, release{version: version, published: published, withdrawn: deprecated})
+	}
+	version, err := pickSettled(releases, doc.DistTags["latest"], minAge, time.Now())
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", packageName, err)
+	}
+	return version, nil
+}
