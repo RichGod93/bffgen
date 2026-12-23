@@ -47,7 +47,9 @@ func TestPickSettled(t *testing.T) {
 }
 
 func TestNPMGetSettledVersion(t *testing.T) {
-	ts := func(d int) string { return time.Now().Add(-time.Duration(d) * 24 * time.Hour).UTC().Format(time.RFC3339) }
+	ts := func(d int) string {
+		return time.Now().Add(-time.Duration(d) * 24 * time.Hour).UTC().Format(time.RFC3339)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/@scope/pkg" {
 			http.NotFound(w, r)
@@ -71,7 +73,9 @@ func TestNPMGetSettledVersion(t *testing.T) {
 }
 
 func TestPyPIGetSettledVersionWithRange(t *testing.T) {
-	ts := func(d int) string { return time.Now().Add(-time.Duration(d) * 24 * time.Hour).UTC().Format(time.RFC3339) }
+	ts := func(d int) string {
+		return time.Now().Add(-time.Duration(d) * 24 * time.Hour).UTC().Format(time.RFC3339)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"info":{"name":"fastapi","version":"0.116.0"},"releases":{
 		  "0.115.6":[{"upload_time_iso_8601":%q,"yanked":false}],
