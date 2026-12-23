@@ -88,20 +88,20 @@ var initCmd = &cobra.Command{
 		// Determine language from flags if not using TUI
 		if !useTUI {
 			if langFlag != "" {
-				if reason, ok := scaffolding.UnavailableLanguageReason(langFlag); ok && !previewLanguage(langFlag) {
+				if reason, ok := scaffolding.UnavailableLanguageReason(langFlag); ok {
 					HandleError(fmt.Errorf("--lang %s: %s. Supported: %s", langFlag, reason, scaffolding.SupportedLanguageNames), "language validation")
 				}
-				if !scaffolding.IsValidLanguage(langFlag) && !previewLanguage(langFlag) {
+				if !scaffolding.IsValidLanguage(langFlag) {
 					HandleError(fmt.Errorf("invalid language '%s'. Supported: %s", langFlag, scaffolding.SupportedLanguageNames), "language validation")
 				}
 				languageType = scaffolding.LanguageType(langFlag)
 				config := scaffolding.GetLanguageConfig(languageType)
 				framework = config.Framework
 			} else if runtimeFlag != "" {
-				if reason, ok := scaffolding.UnavailableLanguageReason(runtimeFlag); ok && !previewLanguage(runtimeFlag) {
+				if reason, ok := scaffolding.UnavailableLanguageReason(runtimeFlag); ok {
 					HandleError(fmt.Errorf("--runtime %s: %s. Supported: %s", runtimeFlag, reason, scaffolding.SupportedLanguageNames), "runtime validation")
 				}
-				if !scaffolding.IsValidLanguage(runtimeFlag) && !previewLanguage(runtimeFlag) {
+				if !scaffolding.IsValidLanguage(runtimeFlag) {
 					HandleError(fmt.Errorf("invalid runtime '%s'. Supported: %s", runtimeFlag, scaffolding.SupportedLanguageNames), "runtime validation")
 				}
 				languageType = scaffolding.LanguageType(runtimeFlag)

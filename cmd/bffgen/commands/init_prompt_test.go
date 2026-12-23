@@ -19,7 +19,8 @@ func TestPromptedLanguageDecidesLayout(t *testing.T) {
 		file   string
 	}{
 		{"", scaffolding.LanguageNodeExpress, "src/index.js"}, // the default (option 1)
-		{"3", scaffolding.LanguagePythonFastAPI, "main.py"},
+		{"3", scaffolding.LanguageNodeApollo, "src/graphql/server.js"},
+		{"4", scaffolding.LanguagePythonFastAPI, "main.py"},
 	}
 	for _, c := range cases {
 		t.Run(string(c.lang), func(t *testing.T) {

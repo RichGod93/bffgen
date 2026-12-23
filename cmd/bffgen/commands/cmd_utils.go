@@ -242,6 +242,8 @@ func NewRuntimeDetector() *RuntimeDetector {
 			"nodejs":         true,
 			"nodejs-express": true,
 			"nodejs-fastify": true,
+			"nodejs-apollo":  true,
+			"apollo":         true,
 			"node":           true,
 			"node-express":   true,
 			"node-fastify":   true,
@@ -294,6 +296,8 @@ func (r *RuntimeDetector) NormalizeRuntime(runtime string) (string, error) {
 		return "nodejs-express", nil
 	case "fastify", "node-fastify", "nodejs-fastify":
 		return "nodejs-fastify", nil
+	case "apollo", "node-apollo", "nodejs-apollo":
+		return "nodejs-apollo", nil
 	default:
 		return "", fmt.Errorf("invalid runtime: %s", runtime)
 	}

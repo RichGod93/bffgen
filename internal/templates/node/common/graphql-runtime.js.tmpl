@@ -28,7 +28,8 @@
  *   UPSTREAM_TIMEOUT       no response within the timeout                (REST: 504)
  *   UPSTREAM_UNAVAILABLE   backend unreachable                           (REST: 503)
  *   CIRCUIT_OPEN           circuit open; `retryAfter` gives the seconds  (REST: 503 + Retry-After)
- *   UPSTREAM_ERROR         backend answered 5xx or invalid JSON          (REST: 502)
+ *   UPSTREAM_ERROR         backend answered 5xx or invalid JSON          (REST: 502); also a
+ *                          redirect (3xx, with `upstreamStatus`), which is not followed
  *   UPSTREAM_CLIENT_ERROR  backend answered 4xx; `upstreamStatus` and the parsed `upstreamBody`
  *                          are included                                  (REST: passed through)
  * Backend 5xx bodies are never passed on.
@@ -191,6 +192,11 @@ async function callEndpoint(upstream, route, input, context) {
   }
   if (result.status >= 400) {
     throw clientError(upstream, route, result);
+  }
+  if (result.status >= 300) {
+    throw new GraphQLError(`${upstream.name} answered ${result.status} for ${route.method} ${route.path} (redirects are not followed)`, {
+      extensions: { code: 'UPSTREAM_ERROR', service: upstream.name, upstreamStatus: result.status }
+    });
   }
   return result.data;
 }

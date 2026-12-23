@@ -1,8 +1,8 @@
 # Design: Apollo Server target (`nodejs-apollo`), v3.15
 
-Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-5 done). `bffgen init --lang
-nodejs-apollo` stops with "not available yet" until the acceptance criteria at the end pass
-(`BFFGEN_PREVIEW_APOLLO=1` lifts that for bffgen's own tests until then).
+Status: implemented on release/v3.15.0 (steps 1-6, 2026-12-23); `bffgen init` offers `nodejs-apollo`.
+User documentation: [docs/GRAPHQL_SUPPORT.md](../GRAPHQL_SUPPORT.md). Where the implementation
+differs from the text below, "Found while implementing" and the user documentation are current.
 
 ## Goal
 
@@ -58,6 +58,10 @@ Apollo's CSRF prevention stays on (its default).
   app synchronously for tests: `server.js` starts it once and `/graphql` requests wait for that.
 - Apollo Sandbox (GET /graphql outside production) loads from Apollo's CDN, so that page alone is
   served without the Content-Security-Policy; all other responses keep it.
+- pnpm fails installs on dependency build scripts it has not been told about: Apollo projects deny
+  `@apollo/protobufjs` (its postinstall only prepares its CLI) instead of `@scarf/scarf` (Swagger).
+- A backend redirect cannot be passed to a GraphQL client: it is `UPSTREAM_ERROR` with
+  `upstreamStatus`, not data.
 - `versions.yaml`: the `nodejs-apollo` section lists only the GraphQL packages and is merged with
   the Express section, so shared pins cannot drift. `@apollo/server` is 6.0.0: 6.0.1 is less than
   7 days old.

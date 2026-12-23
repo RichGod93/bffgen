@@ -32,18 +32,21 @@ func createProjectDirectories(projectName string, langType scaffolding.LanguageT
 		// Node.js-specific directories with src/ structure
 		dirs = []string{
 			filepath.Join(projectName, "src"),
-			filepath.Join(projectName, "src", "routes"),
 			filepath.Join(projectName, "src", "middleware"),
-			filepath.Join(projectName, "src", "controllers"),
 			filepath.Join(projectName, "src", "services"),
 			filepath.Join(projectName, "src", "utils"),
-			filepath.Join(projectName, "src", "config"),
 			filepath.Join(projectName, "tests"),
 			filepath.Join(projectName, "tests", "unit"),
 			filepath.Join(projectName, "tests", "integration"),
 		}
 		if langType == scaffolding.LanguageNodeApollo {
+			// GraphQL instead of REST routes and controllers; no Swagger setup (src/config)
 			dirs = append(dirs, filepath.Join(projectName, "src", "graphql"))
+		} else {
+			dirs = append(dirs,
+				filepath.Join(projectName, "src", "routes"),
+				filepath.Join(projectName, "src", "controllers"),
+				filepath.Join(projectName, "src", "config"))
 		}
 	}
 

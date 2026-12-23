@@ -21,14 +21,6 @@ const (
 	graphqlResolversGeneratedFile = "src/graphql/resolvers.generated.js"
 )
 
-// apolloPreviewEnv lets bffgen's own tests create Apollo projects before the target is offered
-const apolloPreviewEnv = "BFFGEN_PREVIEW_APOLLO"
-
-// previewLanguage reports whether lang may be used although init does not offer it yet
-func previewLanguage(lang string) bool {
-	return lang == string(scaffolding.LanguageNodeApollo) && os.Getenv(apolloPreviewEnv) == "1"
-}
-
 // createGraphQLFiles writes the GraphQL part of an Apollo project: the Apollo server, your schema
 // and resolver files (created once), the GraphQL test, and the generated schema and resolvers
 // rendered from the project's bffgen.config.json

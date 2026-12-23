@@ -124,7 +124,7 @@ func createExpressProject(projectName string, backendServs []types.BackendServic
 		return err
 	}
 
-	if err := writePackageManagerFiles(projectName, data.PM); err != nil {
+	if err := writePackageManagerFiles(projectName, data.PM, graphql); err != nil {
 		return err
 	}
 
@@ -278,7 +278,7 @@ func createNodeFastifyMainFileWithOptions(projectName string, backendServs []typ
 		return err
 	}
 
-	if err := writePackageManagerFiles(projectName, data.PM); err != nil {
+	if err := writePackageManagerFiles(projectName, data.PM, false); err != nil {
 		return err
 	}
 

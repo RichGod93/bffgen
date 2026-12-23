@@ -75,26 +75,37 @@ nodeLinker: node-modules
 enableTelemetry: false
 `
 
-// pnpmWorkspace holds pnpm settings. pnpm runs no dependency build scripts unless allowBuilds
-// allows them, and fails the install on any it has not been told about (strictDepBuilds).
-// The generated dependencies need none, so the ones that ship scripts are denied explicitly.
-const pnpmWorkspace = `# pnpm settings (https://pnpm.io/settings)
+// pnpmWorkspace returns the pnpm settings of a new project. pnpm runs no dependency build scripts
+// unless allowBuilds allows them, and fails the install on any it has not been told about
+// (strictDepBuilds). The generated dependencies need none, so the ones that ship scripts are
+// denied explicitly; entries are only listed for dependencies the project has (pnpm warns about
+// the others).
+func pnpmWorkspace(graphql bool) string {
+	text := `# pnpm settings (https://pnpm.io/settings)
 # Dependency build scripts: true runs them, false skips them. A dependency with a build
 # script that is not listed here fails the install, so review new ones before allowing them.
 allowBuilds:
   # file watcher used by Jest; ships prebuilt binaries, so its fallback build is not needed
   "@parcel/watcher": false
-  # install telemetry in swagger-ui-dist
+`
+	if graphql {
+		return text + `  # protobufjs (used by Apollo Server for usage reporting): its postinstall only prepares its CLI
+  "@apollo/protobufjs": false
+`
+	}
+	return text + `  # install telemetry in swagger-ui-dist
   "@scarf/scarf": false
 `
+}
 
-// writePackageManagerFiles writes the files a package manager needs in a new project.
-func writePackageManagerFiles(projectDir string, pm pkgmanager.Manager) error {
+// writePackageManagerFiles writes the files a package manager needs in a new project
+// (graphql: an Apollo project).
+func writePackageManagerFiles(projectDir string, pm pkgmanager.Manager, graphql bool) error {
 	switch pm.Name {
 	case pkgmanager.Yarn:
 		return os.WriteFile(filepath.Join(projectDir, ".yarnrc.yml"), []byte(yarnrc), utils.ProjectFilePerm)
 	case pkgmanager.PNPM:
-		return os.WriteFile(filepath.Join(projectDir, "pnpm-workspace.yaml"), []byte(pnpmWorkspace), utils.ProjectFilePerm)
+		return os.WriteFile(filepath.Join(projectDir, "pnpm-workspace.yaml"), []byte(pnpmWorkspace(graphql)), utils.ProjectFilePerm)
 	}
 	return nil
 }

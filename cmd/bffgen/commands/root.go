@@ -84,7 +84,7 @@ func init() {
 	rootCmd.PersistentFlags().String("config-path", "", "Path to configuration file (default: ~/.bffgen/config.yaml)")
 	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "Enable verbose output")
 	rootCmd.PersistentFlags().Bool("no-color", false, "Disable colored output")
-	rootCmd.PersistentFlags().String("runtime", "", "Override runtime detection (go, nodejs-express, nodejs-fastify)")
+	rootCmd.PersistentFlags().String("runtime", "", "Override runtime detection (go, nodejs-express, nodejs-fastify, nodejs-apollo)")
 
 	// Bind flags to viper
 	viper.BindPFlag("config_path", rootCmd.PersistentFlags().Lookup("config-path"))

@@ -102,7 +102,7 @@ func (m Model) PackageManager() string {
 
 // isNode reports whether the selected runtime is a Node.js target with a package manager
 func (m Model) isNode() bool {
-	return m.langType == scaffolding.LanguageNodeExpress || m.langType == scaffolding.LanguageNodeFastify
+	return m.langType == scaffolding.LanguageNodeExpress || m.langType == scaffolding.LanguageNodeFastify || m.langType == scaffolding.LanguageNodeApollo
 }
 
 // previousScreen is the screen Esc returns to: the one shown before the current one

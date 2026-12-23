@@ -37,6 +37,9 @@ const backend = http.createServer((req, res) => {
     } else if (url.pathname === '/text') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       res.end('hello');
+    } else if (url.pathname === '/moved') {
+      res.writeHead(302, { location: '/elsewhere' });
+      res.end();
     } else if (url.pathname === '/empty') {
       res.writeHead(204);
       res.end();
@@ -68,6 +71,7 @@ const typeDefs = `#graphql
     text: JSON
     empty: JSON
     echo(value: JSON): JSON
+    moved: JSON
     me: JSON
     admin: JSON
     whoami: JSON
@@ -136,6 +140,7 @@ test.before(async () => {
         text: endpointResolver(users, { method: 'GET', path: '/text' }),
         empty: endpointResolver(users, { method: 'GET', path: '/empty' }),
         echo: (parent, args) => args.value,
+        moved: endpointResolver(users, { method: 'GET', path: '/moved' }),
         me: endpointResolver(users, { method: 'GET', path: '/users/me' }, { auth: true }),
         admin: endpointResolver(users, { method: 'GET', path: '/users/admin' }, { roles: ['admin'] }),
         whoami: (parent, args, context) => context.userId,
@@ -382,4 +387,11 @@ test('aggregate and endpoint fields share identical GET calls', async () => {
   const result = await run('{ user(id: "5") dashboard(id: "5") { user } }');
   assert.equal(result.errors, undefined);
   assert.equal(calls - before, 3, 'users/5 once, plus the orders and extra sources');
+});
+
+test('backend redirect: UPSTREAM_ERROR with upstreamStatus, not followed', async () => {
+  const result = await run('{ moved }');
+  assert.equal(result.data.moved, null);
+  assert.equal(codeOf(result), 'UPSTREAM_ERROR');
+  assert.equal(result.errors[0].extensions.upstreamStatus, 302);
 });

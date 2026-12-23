@@ -97,7 +97,7 @@ func TestWritePackageManagerFiles(t *testing.T) {
 		pkgmanager.PNPM: "pnpm-workspace.yaml",
 	} {
 		dir := t.TempDir()
-		if err := writePackageManagerFiles(dir, pkgmanager.Manager{Name: name}); err != nil {
+		if err := writePackageManagerFiles(dir, pkgmanager.Manager{Name: name}, false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, want)); err != nil {
@@ -105,7 +105,7 @@ func TestWritePackageManagerFiles(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	if err := writePackageManagerFiles(dir, pkgmanager.Manager{Name: pkgmanager.NPM}); err != nil {
+	if err := writePackageManagerFiles(dir, pkgmanager.Manager{Name: pkgmanager.NPM}, false); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
@@ -156,5 +156,24 @@ func TestOpenAPIJSONUsesTemplatedPaths(t *testing.T) {
 	}
 	if strings.Contains(first, `/:id": {`) {
 		t.Error("Express-style :param left in OpenAPI paths")
+	}
+}
+
+// pnpm fails the install on unlisted build scripts and warns about listed ones that are missing,
+// so each target lists exactly the dependencies with build scripts that it installs
+func TestPnpmWorkspaceBuildScripts(t *testing.T) {
+	rest, apollo := pnpmWorkspace(false), pnpmWorkspace(true)
+	for _, c := range []struct {
+		text, want, not string
+	}{
+		{rest, `"@scarf/scarf": false`, "@apollo/protobufjs"},
+		{apollo, `"@apollo/protobufjs": false`, "@scarf/scarf"},
+	} {
+		if !strings.Contains(c.text, c.want) || strings.Contains(c.text, c.not) {
+			t.Errorf("want %s and no %s in:\n%s", c.want, c.not, c.text)
+		}
+		if !strings.Contains(c.text, `"@parcel/watcher": false`) {
+			t.Errorf("@parcel/watcher missing:\n%s", c.text)
+		}
 	}
 }

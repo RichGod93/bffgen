@@ -2,8 +2,8 @@
 
 <!-- readme:begin:intro -->
 **Generate a Backend-for-Frontend from a config file.** bffgen scaffolds a BFF in **Node.js (Express or
-Fastify)** or **Python (FastAPI)** that proxies and aggregates your backend services, with JWT auth and
-roles, rate limiting, timeouts, retries and circuit breakers already wired in. Edit `bffgen.config.json`,
+Fastify, or GraphQL with Apollo Server)** or **Python (FastAPI)** that proxies and aggregates your backend
+services, with JWT auth and roles, rate limiting, timeouts, retries and circuit breakers already wired in. Edit `bffgen.config.json`,
 run `bffgen generate`, and your own code survives regeneration.
 <!-- readme:end:intro -->
 
@@ -71,6 +71,18 @@ cd my-fastify-bff
 pnpm dev
 ```
 
+### GraphQL BFF (Apollo Server)
+
+```bash
+# Each endpoint in bffgen.config.json becomes a GraphQL field, each aggregate a nested field (Node.js 24.9+)
+bffgen init my-graphql-bff --lang nodejs-apollo
+cd my-graphql-bff
+npm run dev   # http://localhost:8080/graphql
+```
+
+Same auth, roles, timeouts, retries and circuit breaker as the REST targets; see
+[GraphQL support](docs/GRAPHQL_SUPPORT.md).
+
 ### Python BFF (FastAPI)
 
 ```bash
@@ -95,7 +107,7 @@ cd my-go-bff && go mod tidy && go run .
 
 | Command           | Description                                                     | Go  | Node.js | Python |
 | ----------------- | --------------------------------------------------------------- | --- | ------- | ------ |
-| `init`            | Scaffold new BFF project (Go/Express/Fastify/FastAPI)           | ✅  | ✅      | ✅     |
+| `init`            | Scaffold new BFF project (Go/Express/Fastify/Apollo/FastAPI)    | ✅  | ✅      | ✅     |
 | `add-route`       | Add backend endpoint interactively                              | ✅  | ✅      | ✅     |
 | `add-template`    | Add auth/ecommerce/content templates                            | ✅  | ✅      | ✅     |
 | `generate`        | Generate routes, controllers, and services from config          | ✅  | ✅      | ✅     |
@@ -117,6 +129,7 @@ cd my-go-bff && go mod tidy && go run .
 - **Go (experimental)** - Chi proxy server with CORS and a health check; no auth, rate limiting or resilience yet. Echo and Fiber are accepted but generate the Chi server
 - **Node.js Express** - Popular, flexible web framework
 - **Node.js Fastify** - Fast, schema-based framework
+- **Node.js GraphQL (Apollo Server 6 on Express 5)** - endpoints and aggregates as GraphQL fields, with the same auth and resilience ([details](docs/GRAPHQL_SUPPORT.md))
 - **Python FastAPI** - Modern, async Python web framework with automatic API docs
 - **Template-Based Generation** - Embedded templates for consistency
 - **Auto-Detection** - Commands detect project type automatically
