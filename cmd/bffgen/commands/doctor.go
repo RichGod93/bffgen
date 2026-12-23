@@ -77,13 +77,6 @@ func runDoctor() error {
 			fmt.Println("✅ Generated files are present")
 		}
 
-		// Check Go environment
-		if err := checkGoEnvironment(); err != nil {
-			warnings = append(warnings, fmt.Sprintf("Environment issue: %v", err))
-		} else {
-			fmt.Println("✅ Environment is properly configured")
-		}
-
 		// Check for placeholder code
 		if placeholderInfo := checkGoPlaceholderCode(); placeholderInfo != "" {
 			info = append(info, placeholderInfo)
@@ -338,7 +331,6 @@ func checkGoGeneratedFiles() error {
 	// Check for required generated files
 	requiredFiles := []string{
 		"main.go",
-		"cmd/server/main.go",
 	}
 
 	for _, file := range requiredFiles {
@@ -367,28 +359,6 @@ func checkNodeGeneratedFiles() error {
 
 	if len(missing) > 0 {
 		return fmt.Errorf("missing files: %s", strings.Join(missing, ", "))
-	}
-
-	return nil
-}
-
-func checkGoEnvironment() error {
-	// Check for common Go environment variables
-	envVars := []string{
-		"ENCRYPTION_KEY",
-		"JWT_SECRET",
-		"REDIS_URL",
-	}
-
-	var missingVars []string
-	for _, envVar := range envVars {
-		if os.Getenv(envVar) == "" {
-			missingVars = append(missingVars, envVar)
-		}
-	}
-
-	if len(missingVars) > 0 {
-		return fmt.Errorf("missing environment variables: %s", strings.Join(missingVars, ", "))
 	}
 
 	return nil

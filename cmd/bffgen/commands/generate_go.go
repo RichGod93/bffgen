@@ -85,17 +85,11 @@ func generateGo() error {
 		fmt.Printf("ℹ️  Skipped %d already generated routes (use --force to regenerate)\n", skippedRoutes)
 	}
 
-	// Generate main.go with routes using regeneration-safe scaffolding
-	if err := generateMainGoWithScaffolding(config, generator); err != nil {
+	// main.go is the whole server (Chi router, health check, proxy routes), between bffgen markers
+	if err := generateServerMainWithScaffolding(config, generator); err != nil {
 		return fmt.Errorf("failed to generate main.go: %w", err)
 	}
 	state.TrackGeneratedFile("main.go", "", true)
-
-	// Generate server entry point using regeneration-safe scaffolding
-	if err := generateServerMainWithScaffolding(config, generator); err != nil {
-		return fmt.Errorf("failed to generate server main: %w", err)
-	}
-	state.TrackGeneratedFile("cmd/server/main.go", "", true)
 
 	// Save generation state
 	if !checkMode && !dryRun {
@@ -108,13 +102,15 @@ func generateGo() error {
 	if !checkMode && !dryRun {
 		fmt.Println("✅ Code generation completed!")
 		fmt.Printf("📁 Updated files:\n")
-		fmt.Println("   - main.go (with proxy routes)")
-		fmt.Println("   - cmd/server/main.go (server entry point)")
+		fmt.Println("   - main.go (server and proxy routes)")
 		if newRoutes > 0 {
 			fmt.Printf("   - Added %d new routes\n", newRoutes)
 		}
+		if _, err := os.Stat("cmd/server/main.go"); err == nil {
+			fmt.Println("ℹ️  cmd/server/main.go (from bffgen < 3.14.1) is no longer updated; the server is main.go. You can delete it.")
+		}
 		fmt.Println()
-		fmt.Println("🚀 Run 'go run main.go' to start your BFF server")
+		fmt.Println("🚀 Run 'go mod tidy && go run .' to start your BFF server")
 		fmt.Println()
 		fmt.Println("📮 Generate Postman collection: bffgen postman")
 		fmt.Println("   This creates a ready-to-import collection for testing your BFF endpoints")
@@ -179,22 +175,40 @@ func createProxyHandler(backendURL, backendPath string) http.HandlerFunc {
 }`
 }
 
-// generateMainGoWithScaffolding generates main.go using regeneration-safe scaffolding
-func generateMainGoWithScaffolding(config *types.BFFConfig, generator *scaffolding.Generator) error {
-	// Generate proxy routes content
-	proxyRoutes := generateProxyRoutesCode(config)
+// legacyGoMainMarker identifies the placeholder main.go written by bffgen init before 3.14.1
+const legacyGoMainMarker = `http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "BFF server is running!")
+	})`
 
-	// Use scaffolding to generate/update the file
-	return generator.GenerateFile("main.go", proxyRoutes)
-}
-
-// generateServerMainWithScaffolding generates server main using regeneration-safe scaffolding
+// generateServerMainWithScaffolding writes the server to main.go between bffgen markers.
+// Before 3.14.1, init wrote a placeholder main.go and generate appended the routes after it, outside
+// any function, which did not compile; such a file (placeholder, with or without that block) is
+// replaced. A main.go without markers that is not the placeholder is the user's and is left alone.
 func generateServerMainWithScaffolding(config *types.BFFConfig, generator *scaffolding.Generator) error {
-	// Generate server content
-	serverContent := generateServerContent(config)
-
-	// Use scaffolding to generate/update the file
-	return generator.GenerateFile("cmd/server/main.go", serverContent)
+	const file = "main.go"
+	if existing, err := os.ReadFile(file); err == nil {
+		content := string(existing)
+		begin := strings.Index(content, scaffolding.DefaultMarkers().Begin)
+		head := content
+		if begin >= 0 {
+			head = content[:begin]
+		}
+		switch {
+		case strings.Contains(head, legacyGoMainMarker):
+			if !checkMode && !dryRun {
+				if err := os.WriteFile(file+".bak", existing, utils.ProjectFilePerm); err != nil {
+					return err
+				}
+				if err := os.Remove(file); err != nil {
+					return err
+				}
+				fmt.Println("ℹ️  Replaced the placeholder main.go from an older bffgen (copy in main.go.bak)")
+			}
+		case begin < 0:
+			return fmt.Errorf("main.go has no bffgen markers, so bffgen will not overwrite it; move your code to another file (or rename main.go) and run generate again")
+		}
+	}
+	return generator.GenerateFile(file, generateServerContent(config))
 }
 
 // generateServerContent generates the server main content

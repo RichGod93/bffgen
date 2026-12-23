@@ -153,17 +153,11 @@ my-bff/
 └── bffgen.config.json
 ```
 
-### Go
+### Go (experimental)
 
 ```
 my-bff/
-├── main.go                # Main server
-├── cmd/server/main.go     # Server entry
-├── internal/
-│   ├── routes/            # Route handlers
-│   ├── aggregators/       # Data aggregation
-│   ├── auth/              # Authentication
-│   └── templates/         # YAML templates
+├── main.go                # Chi server and proxy routes (bffgen generate updates it)
 ├── go.mod
 └── bff.config.yaml
 ```

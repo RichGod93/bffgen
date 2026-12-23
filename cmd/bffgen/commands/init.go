@@ -177,22 +177,13 @@ var initCmd = &cobra.Command{
 		showBackendConfigSummary(backendServices)
 		showSetupInstructions(backendServices, projectName)
 
-		if framework == "chi" || framework == "echo" {
+		// Go projects have no JWT auth yet; Node.js and Python projects verify JWTs with JWT_SECRET
+		if languageType != scaffolding.LanguageGo {
 			fmt.Println()
-			fmt.Println("🔴 Redis Setup Required for Rate Limiting:")
-			fmt.Println("   1. Install Redis: brew install redis (macOS) or apt install redis (Ubuntu)")
-			fmt.Println("   2. Start Redis: redis-server")
-			fmt.Println("   3. Set environment: export REDIS_URL=redis://localhost:6379")
+			fmt.Println("🔐 Authentication:")
+			fmt.Println("   Set JWT_SECRET in .env to a random value of at least 32 characters")
+			fmt.Println("   (e.g. openssl rand -base64 48) before running in production.")
 		}
-
-		fmt.Println()
-		fmt.Println("🔐 Secure Authentication Setup:")
-		fmt.Println("   1. Set encryption key: export ENCRYPTION_KEY=<base64-encoded-32-byte-key>")
-		fmt.Println("   2. Set JWT secret: export JWT_SECRET=<base64-encoded-32-byte-key>")
-
-		fmt.Println()
-		fmt.Println("💡 To make bffgen available globally:")
-		fmt.Println("   Or use: go install github.com/RichGod93/bffgen/v3/cmd/bffgen")
 
 		fmt.Println()
 		fmt.Println("🔍 Run 'bffgen doctor' to check your project health")

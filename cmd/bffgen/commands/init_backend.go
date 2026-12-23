@@ -653,14 +653,19 @@ func showPostInitGuidance(projectName, runtime, framework string, backendService
 		fmt.Printf("   5. Start development: %s\n", pm.Run("dev"))
 		fmt.Println("   6. View API docs: http://localhost:8080/api-docs")
 
+	} else if strings.HasPrefix(runtime, "python") {
+		fmt.Println("   2. Create a virtual environment: python -m venv venv && source venv/bin/activate")
+		fmt.Println("   3. Install dependencies: pip install -r requirements.txt")
+		fmt.Println("   4. Edit .env with your backend URLs")
+		fmt.Println("   5. Start development: uvicorn main:app --reload")
 	} else {
-		// Go project
-		fmt.Println("   2. Download dependencies: go mod download")
-		fmt.Println("   3. Set environment variables:")
-		fmt.Println("      export JWT_SECRET=your-secret-key")
-		fmt.Println("      export ENCRYPTION_KEY=your-encryption-key")
-		fmt.Println("   4. Start development: go run main.go")
-		fmt.Println("   5. Or use: bffgen dev")
+		// Go (experimental): main.go is a Chi server with CORS, health check and proxy routes
+		fmt.Println("   2. Add routes: bffgen add-route (or add-template), then bffgen generate")
+		fmt.Println("   3. Download dependencies: go mod tidy")
+		fmt.Println("   4. Start development: go run .")
+		if framework == "echo" || framework == "fiber" {
+			fmt.Printf("   ℹ️  Go projects are experimental: the server is generated for Chi; %s is not generated yet.\n", framework)
+		}
 	}
 
 	fmt.Println()

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
+	"github.com/RichGod93/bffgen/v3/internal/types"
 	"github.com/RichGod93/bffgen/v3/internal/utils"
 )
 
@@ -51,6 +52,8 @@ require (
 go 1.25.0
 
 require (
+	github.com/go-chi/chi/v5 v5.5.0 // the generated server is Chi for every framework (for now)
+	github.com/go-chi/cors v1.2.2
 	github.com/labstack/echo/v4 v4.16.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	gopkg.in/yaml.v3 v3.0.1
@@ -61,6 +64,8 @@ require (
 go 1.25.0
 
 require (
+	github.com/go-chi/chi/v5 v5.5.0 // the generated server is Chi for every framework (for now)
+	github.com/go-chi/cors v1.2.2
 	github.com/gofiber/fiber/v2 v2.52.15
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	gopkg.in/yaml.v3 v3.0.1
@@ -70,26 +75,12 @@ require (
 	}
 }
 
-// createGoMainFile creates Go main.go file
+// createGoMainFile writes main.go: the same Chi server that bffgen generate writes (no routes yet),
+// between bffgen markers so generate can update it. Echo and Fiber are not generated yet; those
+// projects get the Chi server too.
 func createGoMainFile(projectName, framework, corsConfig string) error {
-	// For now, just create a placeholder - this would need the full Go template logic
-	content := `package main
-
-import (
-	"fmt"
-	"log"
-	"net/http"
-)
-
-func main() {
-	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "BFF server is running!")
-	})
-
-	fmt.Println("🚀 BFF server starting on :8080")
-	log.Fatal(http.ListenAndServe(":8080", nil))
-}
-`
+	generator := scaffolding.NewGenerator()
+	content := generator.WrapContent(generateServerContent(&types.BFFConfig{}))
 	return os.WriteFile(filepath.Join(projectName, "main.go"), []byte(content), utils.ProjectFilePerm)
 }
 

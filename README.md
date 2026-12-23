@@ -1,6 +1,6 @@
 # bffgen
 
-**Backend-for-Frontend (BFF) generator** - Scaffold secure, production-ready BFF services in **Go**, **Node.js (Express/Fastify)**, or **Python (FastAPI)** with JWT auth, rate limiting, CORS, and comprehensive logging.
+**Backend-for-Frontend (BFF) generator** - Scaffold secure, production-ready BFF services in **Node.js (Express/Fastify)** or **Python (FastAPI)** with JWT auth, RBAC, rate limiting, CORS, backend timeouts, retries and circuit breakers, and structured logging. **Go** support is experimental (a Chi proxy server; see [Go (experimental)](#go-experimental)).
 
 [![CI](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml/badge.svg)](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/bffgen.svg)](https://www.npmjs.com/package/bffgen)
@@ -16,15 +16,15 @@
 
 ## ⚡ Quick Start
 
-### Go BFF
+### Go BFF (experimental)
 
 ```bash
 # Install
 npm install -g bffgen
 
-# Create Go BFF (Chi, Echo, or Fiber)
+# Create a Go BFF: a Chi server with CORS, a health check and proxy routes
 bffgen init my-go-bff --lang go --framework chi
-cd my-go-bff && go run main.go
+cd my-go-bff && go mod tidy && go run .
 ```
 
 ### Node.js BFF (Express)
@@ -111,7 +111,7 @@ uvicorn main:app --reload
 
 ### 🌐 **Multi-Runtime Support**
 
-- **Go (Chi/Echo/Fiber)** - High-performance, compiled servers
+- **Go (experimental)** - Chi proxy server with CORS and a health check; no auth, rate limiting or resilience yet. Echo and Fiber are accepted but generate the Chi server
 - **Node.js Express** - Popular, flexible web framework
 - **Node.js Fastify** - Fast, schema-based framework
 - **Node.js Apollo GraphQL** - GraphQL server with Apollo
@@ -131,9 +131,9 @@ uvicorn main:app --reload
 
 ### 🔒 Security Features
 
-- **JWT Authentication** - Token validation with user context injection
+- **JWT Authentication** - Token validation with user context injection (Node.js, Python)
 - **Role-Based Access Control** - `"roles": ["admin"]` per endpoint: 403 without one of the roles (Express, Fastify, FastAPI; [details](docs/NODEJS_ROUTES.md#authentication-and-roles-rbac))
-- **Rate Limiting** - Built-in for all runtimes (Redis optional)
+- **Rate Limiting** - Built-in for Node.js and Python (in-memory store per instance)
 - **Security Headers** - Helmet, CSP, HSTS, XSS protection
 - **CORS Configuration** - Restrictive origins, credentials support
 - **Request Validation** - Size limits, content-type validation
@@ -460,50 +460,27 @@ bffgen config reset
 
 ---
 
-## 🔴 Redis Setup (Chi/Echo Only)
+## 🧪 Go (experimental)
 
-```bash
-# macOS
-brew install redis && brew services start redis
+`bffgen init --lang go` writes `main.go`, a [Chi](https://github.com/go-chi/chi) server with CORS, request
+logging, panic recovery and `GET /health`. `bffgen add-route` / `add-template` add endpoints to
+`bff.config.yaml`, and `bffgen generate` rewrites the server between its `// bffgen:begin` / `// bffgen:end`
+markers with one reverse-proxy route per endpoint (502 when the backend is unreachable).
 
-# Ubuntu
-sudo apt install redis-server && sudo systemctl start redis-server
-
-# Docker
-docker run -d -p 6379:6379 redis:alpine
-
-# Verify
-redis-cli ping  # Should return: PONG
-```
-
-**Note:** Fiber includes built-in rate limiting, no Redis needed.
+Not implemented for Go yet: JWT auth, RBAC, rate limiting, timeouts, retries, circuit breakers and
+aggregation (the Node.js and Python targets have them). `--framework echo` and `--framework fiber` are
+accepted but generate the same Chi server. Projects created before 3.14.1 had a placeholder `main.go`
+that `generate` broke; `bffgen generate` replaces it (keeping `main.go.bak`).
 
 ---
 
-## 🔐 JWT Authentication
+## 🔐 JWT Authentication (Node.js, Python)
 
-### Environment Setup
-
-```bash
-export JWT_SECRET=your-super-secure-secret-key-change-in-production
-```
-
-### Token Generation
-
-```go
-import "github.com/golang-jwt/jwt/v5"
-
-claims := jwt.MapClaims{
-    "user_id": "123",
-    "email": "user@example.com",
-    "exp": time.Now().Add(time.Hour * 24).Unix(),
-}
-
-token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-tokenString, err := token.SignedString([]byte(os.Getenv("JWT_SECRET")))
-```
-
-### Usage
+Generated Node.js and Python projects verify HS256 bearer tokens signed with `JWT_SECRET` (in `.env`).
+Set it to a random value of at least 32 characters, e.g. `openssl rand -base64 48`; in production
+(`NODE_ENV=production`) a Node.js server refuses to start with a missing or placeholder secret.
+Endpoints with `"requiresAuth": true` answer 401 without a valid token, and 403 when `"roles"` are set and the
+token has none of them.
 
 ```bash
 curl -H "Authorization: Bearer <your-jwt-token>" http://localhost:8080/api/protected
@@ -513,18 +490,14 @@ curl -H "Authorization: Bearer <your-jwt-token>" http://localhost:8080/api/prote
 
 ## 📂 Project Structure
 
-### Go Project
+### Go Project (experimental)
 
 ```text
 my-go-bff/
-├── main.go                 # Generated server with routes
+├── main.go                 # Chi server and proxy routes (between bffgen markers)
 ├── bff.config.yaml         # Service configuration
 ├── go.mod                  # Dependencies
-├── README.md               # Project docs
-└── internal/
-    ├── routes/             # Route definitions
-    ├── aggregators/        # Data aggregation
-    └── templates/          # Template files
+└── README.md               # Project docs
 ```
 
 ### Node.js Project (Express/Fastify)
