@@ -1,35 +1,51 @@
 # bffgen
 
-**Backend-for-Frontend (BFF) generator** - Scaffold secure, production-ready BFF services in **Node.js (Express/Fastify)** or **Python (FastAPI)** with JWT auth, RBAC, rate limiting, CORS, backend timeouts, retries and circuit breakers, and structured logging. **Go** support is experimental (a Chi proxy server; see [Go (experimental)](#go-experimental)).
+**Generate a Backend-for-Frontend from a config file.** bffgen scaffolds a BFF in **Node.js (Express or
+Fastify)** or **Python (FastAPI)** that proxies and aggregates your backend services, with JWT auth and
+roles, rate limiting, timeouts, retries and circuit breakers already wired in. Edit `bffgen.config.json`,
+run `bffgen generate`, and your own code survives regeneration.
 
 [![CI](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml/badge.svg)](https://github.com/RichGod93/bffgen/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/bffgen.svg)](https://www.npmjs.com/package/bffgen)
-[![Release](https://img.shields.io/github/v/release/RichGod93/bffgen)](https://github.com/RichGod93/bffgen/releases/latest)
-[![Go Version](https://img.shields.io/github/go-mod/go-version/RichGod93/bffgen)](https://go.dev/)
-[![Node Version](https://img.shields.io/badge/Node-22.20+-green.svg)](https://nodejs.org/)
-[![Python Version](https://img.shields.io/badge/Python-3.10+-orange.svg)](https://python.org/)
+[![npm downloads](https://img.shields.io/npm/dm/bffgen.svg)](https://www.npmjs.com/package/bffgen)
+[![Node](https://img.shields.io/badge/Node-22.20+-green.svg)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25527285.svg)](https://doi.org/10.5281/zenodo.25527285)
-[![Python Support](https://img.shields.io/badge/Python-FastAPI-blue.svg)](https://github.com/RichGod93/bffgen)
+
+![bffgen init, an aggregate in bffgen.config.json, bffgen generate, and one request that combines three backends](docs/demo/demo.gif)
+
+```bash
+npm create bff my-bff        # asks for framework, package manager, CORS origins and middleware
+cd my-bff && npm run dev     # or pnpm dev / yarn dev
+curl localhost:8080/health
+```
+
+**What you get** (Express and Fastify; FastAPI has the same routing, auth and resilience):
+
+- **Routes from config**: each endpoint in `bffgen.config.json` becomes a proxy route with path
+  parameters, query strings and safe headers forwarded.
+- **Aggregation**: one endpoint that calls several backends in parallel; optional sources degrade to
+  `null` instead of failing the response.
+- **Auth**: JWT verification (401) and per-endpoint roles (403).
+- **Resilience**: per-backend timeout, retries for idempotent methods, a circuit breaker, and RFC 9110
+  errors (504 timeout, 503 unavailable, 502 bad upstream).
+- **A project that passes its own checks**: ESLint, Jest tests, Helmet, CORS, rate limiting, health
+  check, graceful shutdown; optional Dockerfile and CI workflow.
+- **Safe regeneration**: `bffgen generate` keeps files you edited (`--force` to overwrite, with a backup);
+  same config, same output.
+
+Go support is experimental (a Chi proxy server; see [Go (experimental)](#go-experimental)).
 
 ---
 
 ## ⚡ Quick Start
 
-### Go BFF (experimental)
-
-```bash
-# Install
-npm install -g bffgen
-
-# Create a Go BFF: a Chi server with CORS, a health check and proxy routes
-bffgen init my-go-bff --lang go --framework chi
-cd my-go-bff && go mod tidy && go run .
-```
-
 ### Node.js BFF (Express)
 
 ```bash
+# Install (or use npx bffgen …, or npm create bff as above)
+npm install -g bffgen
+
 # Create Express BFF (installs its dependencies; --skip-install to skip)
 bffgen init my-express-bff --lang nodejs-express
 cd my-express-bff
@@ -61,29 +77,12 @@ cd my-python-bff
 uvicorn main:app --reload
 ```
 
-**Example Output:**
+### Go BFF (experimental)
 
-```text
-✅ BFF project 'my-bff' initialized successfully!
-
-📋 Backend Configuration Summary:
-   Architecture: Monolithic
-   - Backend: http://localhost:3000/api
-   - Services: users, products, orders, cart, auth
-
-🔧 Setup Instructions:
-   1. Start your monolithic backend: http://localhost:3000/api
-   2. Run the BFF server: cd my-bff && go run main.go
-   3. Test endpoints: curl http://localhost:8080/health
-
-📁 Navigate to the project: cd my-bff
-🚀 Start development server: go run main.go
-
-🔐 Secure Authentication Setup:
-   1. Set encryption key: export ENCRYPTION_KEY=<key>
-   2. Set JWT secret: export JWT_SECRET=<key>
-   3. Features: Encrypted JWT tokens, secure sessions, CSRF protection
-   4. Auth endpoints: /api/auth/login, /api/auth/refresh, /api/auth/logout
+```bash
+# Create a Go BFF: a Chi server with CORS, a health check and proxy routes
+bffgen init my-go-bff --lang go --framework chi
+cd my-go-bff && go mod tidy && go run .
 ```
 
 ---

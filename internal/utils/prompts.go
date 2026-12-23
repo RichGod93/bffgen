@@ -33,7 +33,7 @@ func (p *PromptConfig) PromptLanguageSelection() (scaffolding.LanguageType, stri
 		fmt.Printf("   %d) %s\n", i+1, lang.Name)
 	}
 
-	defaultOption := "1" // Default to Go
+	defaultOption := "1" // the first supported language: Node.js (Express)
 	fmt.Printf("✔ Select option (1-%d) [%s]: ", len(supportedLanguages), defaultOption)
 
 	input, _ := p.Reader.ReadString('\n')
@@ -64,16 +64,21 @@ func (p *PromptConfig) PromptLanguageSelection() (scaffolding.LanguageType, stri
 
 // promptGoFramework prompts user to select Go framework
 func (p *PromptConfig) promptGoFramework() (string, error) {
-	fmt.Printf("✔ Which Go framework? (chi/echo/fiber) [%s]: ", p.Defaults.Framework)
+	isGoFramework := func(f string) bool { return f == "chi" || f == "echo" || f == "fiber" }
+	def := p.Defaults.Framework
+	if !isGoFramework(def) {
+		def = "chi" // the saved default may be a Node.js framework
+	}
+	fmt.Printf("✔ Which Go framework? (chi/echo/fiber; echo and fiber get the Chi server for now) [%s]: ", def)
 	input, _ := p.Reader.ReadString('\n')
 	input = strings.TrimSpace(strings.ToLower(input))
 
 	if input == "" {
-		input = p.Defaults.Framework
+		input = def
 	}
 
-	if input != "chi" && input != "echo" && input != "fiber" {
-		return p.Defaults.Framework, fmt.Errorf("unsupported framework: %s", input)
+	if !isGoFramework(input) {
+		return def, fmt.Errorf("unsupported framework: %s", input)
 	}
 
 	return input, nil

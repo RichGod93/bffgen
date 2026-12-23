@@ -33,7 +33,7 @@ func GetLanguageConfig(langType LanguageType) LanguageConfig {
 	case LanguageGo:
 		return LanguageConfig{
 			Type:         LanguageGo,
-			Name:         "Go (Chi)",
+			Name:         "Go (Chi, experimental)",
 			Framework:    "chi", // default framework
 			DepsPath:     "go.mod",
 			MainFile:     "main.go",
@@ -98,12 +98,13 @@ func GetLanguageConfig(langType LanguageType) LanguageConfig {
 
 // GetSupportedLanguages returns all supported language types
 func GetSupportedLanguages() []LanguageConfig {
+	// The first entry is the default in bffgen init (interactive and --no-tui prompts)
 	return []LanguageConfig{
-		GetLanguageConfig(LanguageGo),
 		GetLanguageConfig(LanguageNodeExpress),
 		GetLanguageConfig(LanguageNodeFastify),
 		GetLanguageConfig(LanguagePythonFastAPI),
 		GetLanguageConfig(LanguageNodeApollo),
+		GetLanguageConfig(LanguageGo),
 		GetLanguageConfig(LanguageGoGqlgen),
 	}
 }

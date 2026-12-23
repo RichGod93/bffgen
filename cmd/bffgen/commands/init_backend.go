@@ -42,10 +42,6 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 		return langType, framework, nil, fmt.Errorf("failed to create project directory: %w", err)
 	}
 
-	if err := createProjectDirectories(projectName, langType); err != nil {
-		return langType, framework, nil, fmt.Errorf("failed to create directories: %w", err)
-	}
-
 	config, err := utils.LoadBFFGenConfig()
 	if err != nil {
 		fmt.Printf("⚠️  Warning: Could not load config: %v\n", err)
@@ -62,6 +58,11 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 		if err != nil {
 			return langType, framework, nil, fmt.Errorf("failed to select language: %w", err)
 		}
+	}
+
+	// The directory layout depends on the language, so create it after the language is known
+	if err := createProjectDirectories(projectName, langType); err != nil {
+		return langType, framework, nil, fmt.Errorf("failed to create directories: %w", err)
 	}
 
 	corsOriginsList, err := prompter.PromptCORSSetting()
