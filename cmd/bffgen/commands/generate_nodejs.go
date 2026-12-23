@@ -56,7 +56,7 @@ func generateNodeJS() error {
 	}
 
 	if project, ok := config["project"].(map[string]interface{}); ok && project["framework"] == "apollo" {
-		return fmt.Errorf("generating GraphQL from bffgen.config.json is not available yet (nodejs-apollo preview)")
+		return generateApollo(config) // GraphQL schema and resolvers instead of routes
 	}
 
 	// Get backends

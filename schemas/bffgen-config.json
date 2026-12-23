@@ -92,7 +92,16 @@
           "items": { "type": "string", "pattern": "^[^\\s,]+$" },
           "description": "Also require one of these roles (from the token's roles/role claim or JWT_ROLES_CLAIM); otherwise 403. Implies requiresAuth."
         },
-        "timeout": { "$ref": "#/definitions/milliseconds" }
+        "timeout": { "$ref": "#/definitions/milliseconds" },
+        "graphql": {
+          "type": "object",
+          "description": "Apollo (nodejs-apollo) projects: how this endpoint appears in the GraphQL schema",
+          "properties": {
+            "field": { "type": "string", "pattern": "^[_A-Za-z][_0-9A-Za-z]*$", "description": "Field name (default: the endpoint name in camelCase)" },
+            "type": { "type": "string", "pattern": "^\\[?[_A-Za-z][_0-9A-Za-z]*!?\\]?$", "description": "Field type: JSON (default), String, Int, Float, Boolean, ID, or a type declared in src/graphql/schema.graphql; T, [T] or [T!]" }
+          },
+          "additionalProperties": false
+        }
       },
       "required": ["method", "path"]
     },

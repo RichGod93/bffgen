@@ -1,6 +1,6 @@
 # Design: Apollo Server target (`nodejs-apollo`), v3.15
 
-Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-2 done). `bffgen init --lang
+Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-3 done). `bffgen init --lang
 nodejs-apollo` stops with "not available yet" until the acceptance criteria at the end pass
 (`BFFGEN_PREVIEW_APOLLO=1` lifts that for bffgen's own tests until then).
 
@@ -68,7 +68,7 @@ Apollo's CSRF prevention stays on (its default).
 |---|---|
 | `GET` endpoint | field on `Query` |
 | `POST`/`PUT`/`PATCH`/`DELETE` endpoint | field on `Mutation` |
-| endpoint `name` (`list_users`) | field name in camelCase (`listUsers`) |
+| endpoint `name` (`list_users`) | field name in camelCase (`listUsers`); without a name, method + path (`DELETE /users/:id` → `deleteUsersById`) |
 | path params (`/users/:id`) | required arguments (`id: ID!`) |
 | query string | optional argument `query: JSON` (object of strings, forwarded as the query string) |
 | request body (mutations) | optional argument `input: JSON` |
@@ -77,7 +77,14 @@ Apollo's CSRF prevention stays on (its default).
 
 - Field names must be unique across backends; `bffgen generate` fails with a message naming both
   endpoints instead of renaming silently. A per-endpoint `"graphql": { "field": "..." }` resolves it.
-- Every generated field is nullable, so one failing backend does not null the whole response.
+- Every generated field is nullable, so one failing backend does not null the whole response;
+  `graphql.type` accepts `T`, `[T]` or `[T!]`, where `T` is a built-in scalar, `JSON`, or a type
+  declared in `src/graphql/schema.graphql`.
+- `HEAD` and `OPTIONS` endpoints cannot be fields (generate fails). Path parameters named `query`
+  or `input` are refused, as are names GraphQL does not allow.
+- `exposeAs` is not used: the GraphQL API has one URL, `/graphql`.
+- Until steps 4 and 5, `requiresAuth`/`roles` on an endpoint and `"aggregates"` make generate fail
+  rather than serve those fields without the protection or behaviour the config asks for.
 - The `JSON` scalar is implemented in `src/utils/graphql.js` (no extra dependency).
 - Example: backend `users` with `GET /users/:id` (`get_user`) and aggregate `dashboard`
   (`/api/dashboard/:id`, sources `user`, `orders`) generate
