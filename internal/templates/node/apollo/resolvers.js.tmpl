@@ -10,9 +10,14 @@
  *
  *   module.exports = {
  *     Query: {
- *       me: endpointResolver(users, { method: 'GET', path: '/users/me' })
+ *       me: endpointResolver(users, { method: 'GET', path: '/users/me' }, { auth: true }),
+ *       auditLog: endpointResolver(users, { method: 'GET', path: '/audit' }, { roles: ['admin'] })
  *     }
  *   };
+ *
+ * { auth: true } needs a valid token, { roles: [...] } one of the roles. In a resolver of your own,
+ * context.user is the verified token payload (null without a token), and
+ * checkAccess(context, true, ['admin']) from ../utils/graphql throws the same errors.
  */
 
 module.exports = {};

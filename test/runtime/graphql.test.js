@@ -11,6 +11,10 @@ const appRequire = createRequire(path.join(appDir, 'package.json'));
 const { ApolloServer } = appRequire('@apollo/server');
 const { createUpstream, request } = appRequire('./src/utils/upstream');
 const { JSONScalar, createContext, endpointResolver } = appRequire('./src/utils/graphql');
+const { signToken } = appRequire('./src/middleware/auth');
+const express = appRequire('express');
+const jwt = appRequire('jsonwebtoken');
+const { expressMiddleware } = appRequire('@as-integrations/express5');
 
 let calls = 0;
 const backend = http.createServer((req, res) => {
@@ -64,6 +68,9 @@ const typeDefs = `#graphql
     text: JSON
     empty: JSON
     echo(value: JSON): JSON
+    me: JSON
+    admin: JSON
+    whoami: JSON
   }
   type Mutation {
     createUser(input: JSON): JSON
@@ -73,12 +80,21 @@ const typeDefs = `#graphql
 let server;
 let base;
 let breakerUpstream;
-const req = { headers: { authorization: 'Bearer t0ken', 'x-request-id': 'req-1', 'if-none-match': '"abc"' } };
-const run = async (query, variables) => {
-  const response = await server.executeOperation({ query, variables }, { contextValue: createContext(req) });
+const token = signToken({ sub: 'u1', roles: ['user'] });
+const adminToken = signToken({ sub: 'a1', roles: ['admin'] });
+const req = { headers: { authorization: `Bearer ${token}`, 'x-request-id': 'req-1', 'if-none-match': '"abc"' } };
+const run = async (query, variables, request = req) => {
+  const response = await server.executeOperation({ query, variables }, { contextValue: createContext(request) });
   assert.equal(response.body.kind, 'single');
   return response.body.singleResult;
 };
+let httpServer;
+let graphqlURL;
+const post = (body, headers = {}) => fetch(graphqlURL, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', ...headers },
+  body: JSON.stringify(body)
+});
 const codeOf = result => result.errors && result.errors[0].extensions.code;
 
 test.before(async () => {
@@ -108,7 +124,10 @@ test.before(async () => {
         down: endpointResolver(down, { method: 'GET', path: '/anything' }),
         text: endpointResolver(users, { method: 'GET', path: '/text' }),
         empty: endpointResolver(users, { method: 'GET', path: '/empty' }),
-        echo: (parent, args) => args.value
+        echo: (parent, args) => args.value,
+        me: endpointResolver(users, { method: 'GET', path: '/users/me' }, { auth: true }),
+        admin: endpointResolver(users, { method: 'GET', path: '/users/admin' }, { roles: ['admin'] }),
+        whoami: (parent, args, context) => context.userId
       },
       Mutation: {
         createUser: endpointResolver(users, { method: 'POST', path: '/users' })
@@ -116,9 +135,17 @@ test.before(async () => {
     }
   });
   await server.start();
+
+  const app = express();
+  app.use(express.json());
+  app.use('/graphql', expressMiddleware(server, { context: async ({ req: request }) => createContext(request) }));
+  await new Promise(resolve => { httpServer = app.listen(0, '127.0.0.1', resolve); });
+  graphqlURL = `http://127.0.0.1:${httpServer.address().port}/graphql`;
 });
 
+
 test.after(async () => {
+  await new Promise(resolve => httpServer.close(resolve));
   await server.stop();
   await new Promise(resolve => backend.close(resolve));
 });
@@ -127,7 +154,7 @@ test('path param, query object and forwarded headers', async () => {
   const result = await run('{ user(id: "a b", query: {limit: 5, tag: ["x", "y"], skip: null}) }');
   assert.equal(result.errors, undefined);
   assert.deepEqual(result.data.user, {
-    id: 'a b', query: '?limit=5&tag=x&tag=y', auth: 'Bearer t0ken', requestId: 'req-1',
+    id: 'a b', query: '?limit=5&tag=x&tag=y', auth: `Bearer ${token}`, requestId: 'req-1',
     accept: 'application/json', ifNoneMatch: null
   });
 });
@@ -206,4 +233,64 @@ test('request(): resolves below 500, rejects with the runtime errors', async () 
   await assert.rejects(request(users, { method: 'GET', path: '/slow' }), { code: 'UPSTREAM_TIMEOUT' });
   await assert.rejects(request(users, { method: 'GET', path: '/users/:id' }), /Missing path parameter "id"/);
   await assert.rejects(request(users, { method: 'GET', path: '/x' }, { query: { a: { b: 1 } } }), TypeError);
+});
+
+test('no token: public fields resolve, protected fields are UNAUTHENTICATED', async () => {
+  const result = await run('{ user(id: "1") me admin whoami }', undefined, { headers: {} });
+  assert.equal(result.data.user.id, '1');
+  assert.equal(result.data.me, null);
+  assert.equal(result.data.admin, null);
+  assert.equal(result.data.whoami, null);
+  const codes = Object.fromEntries(result.errors.map(e => [e.path[0], e.extensions.code]));
+  assert.deepEqual(codes, { me: 'UNAUTHENTICATED', admin: 'UNAUTHENTICATED' });
+});
+
+test('valid token: requiresAuth fields resolve, roles are checked', async () => {
+  const user = await run('{ me admin whoami }');
+  assert.equal(user.data.me.id, 'me');
+  assert.equal(user.data.whoami, 'u1');
+  assert.equal(user.data.admin, null);
+  assert.equal(codeOf(user), 'FORBIDDEN');
+  assert.doesNotMatch(user.errors[0].message, /admin/, 'the required roles are not revealed');
+
+  const admin = await run('{ admin }', undefined, { headers: { authorization: `Bearer ${adminToken}` } });
+  assert.equal(admin.errors, undefined);
+  assert.equal(admin.data.admin.id, 'admin');
+});
+
+test('HTTP: a tampered token is rejected with 401 for the whole request', async () => {
+  const tampered = token.slice(0, -2) + (token.endsWith('AA') ? 'BB' : 'AA');
+  const response = await post({ query: '{ user(id: "1") }' }, { authorization: `Bearer ${tampered}` });
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get('www-authenticate'), 'Bearer error="invalid_token"');
+  const body = await response.json();
+  assert.equal(body.data, undefined);
+  assert.equal(body.errors[0].extensions.code, 'INVALID_TOKEN');
+  assert.equal(body.errors[0].extensions.http, undefined, 'the http extension is not sent');
+});
+
+test('HTTP: an expired token is rejected with 401 TOKEN_EXPIRED', async () => {
+  const expired = signToken({ sub: 'u1' }, { expiresIn: -60 });
+  const response = await post({ query: '{ user(id: "1") }' }, { authorization: `Bearer ${expired}` });
+  assert.equal(response.status, 401);
+  assert.match(response.headers.get('www-authenticate'), /error_description="The token expired"/);
+  assert.equal((await response.json()).errors[0].extensions.code, 'TOKEN_EXPIRED');
+});
+
+test('HTTP: a token signed with another secret or algorithm is rejected', async () => {
+  const other = jwt.sign({ sub: 'u1' }, 'another-secret-that-is-long-enough-1234567890');
+  const none = jwt.sign({ sub: 'u1' }, null, { algorithm: 'none' });
+  for (const bad of [other, none, 'not-a-jwt']) {
+    const response = await post({ query: '{ user(id: "1") }' }, { authorization: `Bearer ${bad}` });
+    assert.equal(response.status, 401, bad);
+  }
+});
+
+test('HTTP: no token is 200 with field errors; a valid token is 200', async () => {
+  const anonymous = await post({ query: '{ me }' });
+  assert.equal(anonymous.status, 200);
+  assert.equal((await anonymous.json()).errors[0].extensions.code, 'UNAUTHENTICATED');
+  const ok = await post({ query: '{ me }' }, { authorization: `Bearer ${token}` });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).data.me.id, 'me');
 });

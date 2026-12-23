@@ -30,13 +30,13 @@ module.exports = {
     status: () => 'ok'{{if .Query}},{{end}}
 {{- range $i, $f := .Query}}
     // {{$f.Method}} {{$f.Path}} on {{$f.ServiceName}}
-    {{$f.Name}}: endpointResolver({{$f.Var}}, { method: '{{$f.Method}}', path: '{{js $f.Path}}' }{{with $f.ParamsJS}}, { params: {{.}} }{{end}}){{if $f.More}},{{end}}
+    {{$f.Name}}: endpointResolver({{$f.Var}}, { method: '{{$f.Method}}', path: '{{js $f.Path}}' }{{with $f.OptionsJS}}, {{.}}{{end}}){{if $f.More}},{{end}}
 {{- end}}
   }{{if .Mutation}},
   Mutation: {
 {{- range .Mutation}}
     // {{.Method}} {{.Path}} on {{.ServiceName}}
-    {{.Name}}: endpointResolver({{.Var}}, { method: '{{.Method}}', path: '{{js .Path}}' }{{with .ParamsJS}}, { params: {{.}} }{{end}}){{if .More}},{{end}}
+    {{.Name}}: endpointResolver({{.Var}}, { method: '{{.Method}}', path: '{{js .Path}}' }{{with .OptionsJS}}, {{.}}{{end}}){{if .More}},{{end}}
 {{- end}}
   }{{end}}
 };

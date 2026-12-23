@@ -89,12 +89,13 @@ func TestRenderApolloFilesErrors(t *testing.T) {
 		"reserved name": {endpoint(`{"name": "a", "method": "GET", "path": "/a", "graphql": {"field": "__a"}}`), "not a valid GraphQL field name"},
 		"undeclared type": {endpoint(`{"name": "a", "method": "GET", "path": "/a", "graphql": {"type": "User"}}`),
 			"type User is not declared in src/graphql/schema.graphql"},
-		"non-null field": {endpoint(`{"name": "a", "method": "GET", "path": "/a", "graphql": {"type": "String!"}}`), "fields stay nullable"},
-		"head":           {endpoint(`{"name": "a", "method": "HEAD", "path": "/a"}`), "HEAD endpoints cannot be GraphQL fields"},
-		"auth not yet":   {endpoint(`{"name": "a", "method": "GET", "path": "/a", "requiresAuth": true}`), "not available for GraphQL fields yet"},
-		"reserved param": {endpoint(`{"name": "a", "method": "GET", "path": "/a/:input"}`), "query and input are reserved"},
-		"unsafe path":    {endpoint(`{"name": "a", "method": "GET", "path": "/a'b"}`), "URL path characters"},
-		"backend name":   {`[{"name": "my svc", "endpoints": [{"name": "a", "method": "GET", "path": "/a"}]}]`, "backend names"},
+		"non-null field":  {endpoint(`{"name": "a", "method": "GET", "path": "/a", "graphql": {"type": "String!"}}`), "fields stay nullable"},
+		"head":            {endpoint(`{"name": "a", "method": "HEAD", "path": "/a"}`), "HEAD endpoints cannot be GraphQL fields"},
+		"empty roles":     {endpoint(`{"name": "a", "method": "GET", "path": "/a", "roles": []}`), "roles"},
+		"role with space": {endpoint(`{"name": "a", "method": "GET", "path": "/a", "roles": ["a b"]}`), "roles"},
+		"reserved param":  {endpoint(`{"name": "a", "method": "GET", "path": "/a/:input"}`), "query and input are reserved"},
+		"unsafe path":     {endpoint(`{"name": "a", "method": "GET", "path": "/a'b"}`), "URL path characters"},
+		"backend name":    {`[{"name": "my svc", "endpoints": [{"name": "a", "method": "GET", "path": "/a"}]}]`, "backend names"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -109,6 +110,39 @@ func TestRenderApolloFilesErrors(t *testing.T) {
 	config["aggregates"] = []interface{}{map[string]interface{}{"name": "x"}}
 	if _, err := renderApolloFiles(config, nil); err == nil || !strings.Contains(err.Error(), "aggregates") {
 		t.Errorf("aggregates: got %v", err)
+	}
+}
+
+func TestRenderApolloFilesAuth(t *testing.T) {
+	files, err := renderApolloFiles(apolloTestConfig(t, `[{"name": "svc", "baseUrl": "http://localhost:4001", "endpoints": [
+	  {"name": "me", "method": "GET", "path": "/me", "requiresAuth": true},
+	  {"name": "delete_user", "method": "DELETE", "path": "/users/:id", "roles": ["admin", "ops"]},
+	  {"name": "open", "method": "GET", "path": "/open"}
+	]}]`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvers, schema := files[graphqlResolversGeneratedFile], files[graphqlSchemaGeneratedFile]
+	for _, want := range []string{
+		"me: endpointResolver(svcUpstream, { method: 'GET', path: '/me' }, { auth: true }),",
+		"deleteUser: endpointResolver(svcUpstream, { method: 'DELETE', path: '/users/:id' }, { params: ['id'], roles: ['admin', 'ops'] })",
+		"open: endpointResolver(svcUpstream, { method: 'GET', path: '/open' })\n",
+	} {
+		if !strings.Contains(resolvers, want) {
+			t.Errorf("resolvers lack %q:\n%s", want, resolvers)
+		}
+	}
+	quoted, err := renderApolloFiles(apolloTestConfig(t, `[{"name": "svc", "endpoints": [{"name": "a", "method": "GET", "path": "/a", "roles": ["x\"y"]}]}]`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(quoted[graphqlSchemaGeneratedFile], `roles: x\"y"`) {
+		t.Errorf("role not escaped in the description:\n%s", quoted[graphqlSchemaGeneratedFile])
+	}
+	for _, want := range []string{`"GET /me on svc. Requires a token"`, `"DELETE /users/:id on svc. Requires one of the roles: admin, ops"`} {
+		if !strings.Contains(schema, want) {
+			t.Errorf("schema lacks %q:\n%s", want, schema)
+		}
 	}
 }
 

@@ -1,6 +1,6 @@
 # Design: Apollo Server target (`nodejs-apollo`), v3.15
 
-Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-3 done). `bffgen init --lang
+Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-4 done). `bffgen init --lang
 nodejs-apollo` stops with "not available yet" until the acceptance criteria at the end pass
 (`BFFGEN_PREVIEW_APOLLO=1` lifts that for bffgen's own tests until then).
 
@@ -83,8 +83,8 @@ Apollo's CSRF prevention stays on (its default).
 - `HEAD` and `OPTIONS` endpoints cannot be fields (generate fails). Path parameters named `query`
   or `input` are refused, as are names GraphQL does not allow.
 - `exposeAs` is not used: the GraphQL API has one URL, `/graphql`.
-- Until steps 4 and 5, `requiresAuth`/`roles` on an endpoint and `"aggregates"` make generate fail
-  rather than serve those fields without the protection or behaviour the config asks for.
+- Until step 5, `"aggregates"` make generate fail rather than serve them without the
+  partial-degradation behaviour the config asks for.
 - The `JSON` scalar is implemented in `src/utils/graphql.js` (no extra dependency).
 - Example: backend `users` with `GET /users/:id` (`get_user`) and aggregate `dashboard`
   (`/api/dashboard/:id`, sources `user`, `orders`) generate
@@ -136,7 +136,13 @@ Auth:
   never treated as anonymous.
 - No token: public fields resolve; fields from endpoints with `requiresAuth` return `UNAUTHENTICATED`
   errors (HTTP 200, field null).
-- Endpoint `roles`: `FORBIDDEN` field errors, checked with `hasAnyRole`.
+- Endpoint `roles`: `FORBIDDEN` field errors, checked with `hasAnyRole`; the message does not name the
+  required roles. Fields list their requirement in the schema description (visible only where
+  introspection is on, i.e. outside production).
+- Implemented in `createContext()` and `checkAccess()` in `src/utils/graphql.js`. The 401 is a
+  `GraphQLError` thrown by the context function with `extensions.http` (status and
+  `www-authenticate`); Apollo leaves `http` out of the response body. `auth.js` (runtime 3) exports
+  `tokenFrom` so GraphQL and REST read tokens the same way.
 
 Backend error bodies (5xx) are never passed to the client; stack traces are only included outside
 production (Apollo's default).

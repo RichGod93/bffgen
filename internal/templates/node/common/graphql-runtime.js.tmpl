@@ -5,8 +5,18 @@
  *
  * src/graphql/resolvers.generated.js builds its resolvers from:
  *   JSONScalar                          the JSON scalar used by generated fields
- *   createContext(req)                  per-request context: forwarded headers and a call cache
+ *   createContext(req)                  per-request context: the user, forwarded headers, a call cache
  *   endpointResolver(upstream, route)   a resolver that calls one backend endpoint
+ *
+ * Authentication (src/middleware/auth.js reads and verifies the token, as for REST routes):
+ *   - a token that is present but invalid or expired rejects the whole request: HTTP 401 with
+ *     WWW-Authenticate and the code INVALID_TOKEN or TOKEN_EXPIRED, so a bad token is never
+ *     treated as no token
+ *   - no token: public fields resolve; fields of endpoints with requiresAuth or roles are null
+ *     with an UNAUTHENTICATED error
+ *   - roles: a user with none of the endpoint's roles gets a FORBIDDEN error (the required roles
+ *     are not revealed); roles are read as in src/middleware/authorize.js
+ * Your own resolvers can read context.user (the verified token payload) and context.userId.
  *
  * Backends are called through request() in src/utils/upstream.js, so every field gets the
  * backend's timeout, retries and circuit breaker. Within one GraphQL request, identical GET calls
@@ -27,6 +37,8 @@ const { GraphQLError, GraphQLScalarType, Kind } = require('graphql');
 const { UpstreamError } = require('../services/httpClient');
 const { CircuitOpenError } = require('./circuit-breaker');
 const { request, requestHeaders } = require('./upstream');
+const { tokenFrom, verifyToken } = require('../middleware/auth');
+const { hasAnyRole } = require('../middleware/authorize');
 
 /**
  * Value of a constant GraphQL literal (variables are already replaced during execution)
@@ -62,13 +74,51 @@ const JSONScalar = new GraphQLScalarType({
 });
 
 /**
- * Context for one GraphQL request (Express request)
+ * HTTP 401 for the whole request
+ */
+function unauthorized(message, code, challenge) {
+  return new GraphQLError(message, {
+    extensions: { code, http: { status: 401, headers: new Map([['www-authenticate', challenge]]) } }
+  });
+}
+
+/**
+ * Context for one GraphQL request (Express request). Throws a 401 GraphQLError when the request
+ * carries a token that is invalid or expired.
  */
 function createContext(req) {
-  return {
-    headers: requestHeaders(req),
-    calls: new Map()
-  };
+  const context = { user: null, userId: null, headers: requestHeaders(req), calls: new Map() };
+  const token = tokenFrom(req);
+  if (token) {
+    try {
+      context.user = verifyToken(token);
+    } catch (error) {
+      if (error.name === 'TokenExpiredError') {
+        throw unauthorized('Token expired', 'TOKEN_EXPIRED', 'Bearer error="invalid_token", error_description="The token expired"');
+      }
+      throw unauthorized('Invalid token', 'INVALID_TOKEN', 'Bearer error="invalid_token"');
+    }
+    context.userId = context.user.userId || context.user.sub || null;
+  }
+  return context;
+}
+
+/**
+ * Throw the field error for a user who may not use a field, if any
+ * @param {Object} context - from createContext()
+ * @param {boolean} auth - the field needs a token
+ * @param {string[]} roles - the field needs one of these roles (implies auth)
+ */
+function checkAccess(context, auth, roles) {
+  if (!(auth || roles.length > 0)) {
+    return;
+  }
+  if (!context.user) {
+    throw new GraphQLError('Authentication required', { extensions: { code: 'UNAUTHENTICATED' } });
+  }
+  if (roles.length > 0 && !hasAnyRole(context.user, roles)) {
+    throw new GraphQLError('Insufficient role', { extensions: { code: 'FORBIDDEN' } });
+  }
 }
 
 /**
@@ -144,12 +194,15 @@ async function callEndpoint(upstream, route, input, context) {
  * @param {Object} route - { method, path } of the backend endpoint; path may contain :params
  * @param {Object} [options]
  * @param {string[]} [options.params] - names of the path params, read from the field's arguments
+ * @param {boolean} [options.auth] - the field needs a valid token
+ * @param {string[]} [options.roles] - the field needs one of these roles (implies auth)
  *
  * Field arguments: one per path param, `query` (JSON object, sent as the query string) and, for
  * methods other than GET and HEAD, `input` (sent as the JSON body).
  */
-function endpointResolver(upstream, route, { params = [] } = {}) {
-  return (parent, args, context) => {
+function endpointResolver(upstream, route, { params = [], auth = false, roles = [] } = {}) {
+  return async (parent, args, context) => {
+    checkAccess(context, auth, roles);
     const input = {
       params: Object.fromEntries(params.map(name => [name, args[name]])),
       query: args.query,
@@ -163,5 +216,6 @@ module.exports = {
   JSONScalar,
   createContext,
   endpointResolver,
+  checkAccess,
   toGraphQLError
 };

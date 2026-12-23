@@ -29,6 +29,9 @@ var userTypeDecl = regexp.MustCompile(`(?m)^\s*(?:extend\s+)?(?:type|scalar|enum
 // graphqlBuiltinTypes can be used in "graphql": {"type": ...} without being declared
 var graphqlBuiltinTypes = map[string]bool{"String": true, "Int": true, "Float": true, "Boolean": true, "ID": true, "JSON": true}
 
+// graphqlStringEscaper escapes text for a GraphQL string literal (spec section 2.9.4)
+var graphqlStringEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 // apolloBackend is one createUpstream() in the generated resolvers
 type apolloBackend struct {
 	templates.RouteTemplateData
@@ -39,7 +42,7 @@ type apolloBackend struct {
 type apolloField struct {
 	Name, Args, Type, Description  string
 	ServiceName, Var, Method, Path string
-	ParamsJS                       string // JS array of path param names, "" when there are none
+	OptionsJS                      string // endpointResolver options ({ params, auth, roles }), "" when none
 	More                           bool   // another field follows (for the comma)
 	origin                         string // for error messages
 }
@@ -101,9 +104,12 @@ func apolloEndpointField(backend apolloBackend, endpoint map[string]interface{},
 	case !safeRoutePath.MatchString(path):
 		return apolloField{}, fmt.Errorf("endpoint %s: path must start with / and contain only URL path characters", origin)
 	}
-	if endpoint["requiresAuth"] != nil || endpoint["roles"] != nil {
-		return apolloField{}, fmt.Errorf("endpoint %s: requiresAuth and roles are not available for GraphQL fields yet (nodejs-apollo preview)", origin)
+	roles, err := endpointRoles(endpoint)
+	if err != nil {
+		return apolloField{}, fmt.Errorf("endpoint %s: %w", origin, err)
 	}
+	auth, _ := endpoint["requiresAuth"].(bool)
+	auth = auth || len(roles) > 0
 
 	settings, _ := endpoint["graphql"].(map[string]interface{})
 	field, _ := settings["field"].(string)
@@ -142,16 +148,33 @@ func apolloEndpointField(backend apolloBackend, endpoint map[string]interface{},
 		args = append(args, "input: JSON")
 	}
 
+	var options []string
+	if len(params) > 0 {
+		options = append(options, "params: "+jsStringArray(params))
+	}
+	description := fmt.Sprintf("%s %s on %s", method, path, backend.ServiceName)
+	if len(roles) > 0 {
+		options = append(options, "roles: "+jsStringArray(roles))
+		description += ". Requires one of the roles: " + strings.Join(roles, ", ")
+	} else if auth {
+		options = append(options, "auth: true")
+		description += ". Requires a token"
+	}
+	optionsJS := ""
+	if len(options) > 0 {
+		optionsJS = "{ " + strings.Join(options, ", ") + " }"
+	}
+
 	return apolloField{
 		Name:        field,
 		Args:        strings.Join(args, ", "),
 		Type:        fieldType,
-		Description: fmt.Sprintf("%s %s on %s", method, path, backend.ServiceName),
+		Description: graphqlStringEscaper.Replace(description),
 		ServiceName: backend.ServiceName,
 		Var:         backend.Var,
 		Method:      method,
 		Path:        path,
-		ParamsJS:    map[bool]string{true: jsStringArray(params), false: ""}[len(params) > 0],
+		OptionsJS:   optionsJS,
 		origin:      origin,
 	}, nil
 }
@@ -258,6 +281,20 @@ func generateApollo(config map[string]interface{}) error {
 	runtimeActions, err := ensureNodeRuntimeFiles(".", "apollo", false)
 	if err != nil {
 		return fmt.Errorf("failed to check runtime files: %w", err)
+	}
+	usesRoles := false
+	backends, _ := config["backends"].([]interface{})
+	for _, b := range backends {
+		backend, _ := b.(map[string]interface{})
+		endpoints, _ := backend["endpoints"].([]interface{})
+		for _, e := range endpoints {
+			if endpoint, ok := e.(map[string]interface{}); ok && endpoint["roles"] != nil {
+				usesRoles = true // validated by renderApolloFiles
+			}
+		}
+	}
+	if conflict := runtimeConflict(runtimeActions, filepath.Join("src", "middleware", "authorize.js")); conflict != "" && usesRoles {
+		return fmt.Errorf("endpoints use \"roles\", but %s is your own file (no bffgen:runtime marker); rename it and run 'bffgen generate' again", conflict)
 	}
 	plan, err := planGeneratedWrites(".", files, forceMode)
 	if err != nil {
