@@ -1,6 +1,6 @@
 {
   "name": "bffgen",
-  "version": "3.13.0",
+  "version": "3.14.0",
   "description": "Backend-for-Frontend (BFF) generator - Scaffold secure, production-ready BFF services in Go, Node.js, or Python",
   "main": "lib/index.js",
   "bin": {
@@ -61,11 +61,11 @@
     "arm64"
   ],
   "optionalDependencies": {
-    "@bffgen/darwin-arm64": "3.13.0",
-    "@bffgen/darwin-x64": "3.13.0",
-    "@bffgen/linux-arm64": "3.13.0",
-    "@bffgen/linux-x64": "3.13.0",
-    "@bffgen/win32-arm64": "3.13.0",
-    "@bffgen/win32-x64": "3.13.0"
+    "@bffgen/darwin-arm64": "3.14.0",
+    "@bffgen/darwin-x64": "3.14.0",
+    "@bffgen/linux-arm64": "3.14.0",
+    "@bffgen/linux-x64": "3.14.0",
+    "@bffgen/win32-arm64": "3.14.0",
+    "@bffgen/win32-x64": "3.14.0"
   }
 }
