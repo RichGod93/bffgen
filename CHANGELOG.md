@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Generated Node.js BFFs use about a third less CPU per proxied request and up to half less per
 aggregate (measured locally against v3.12.0, 100 concurrent requests, 20 ms backends; CPU time per
 1,000 requests: Express proxy 165 → 112 ms, aggregate 367 → 212 ms; Fastify proxy 162 → 112 ms,
-aggregate 358 → 160 ms). Run `bffgen generate` in existing projects to get the new HTTP client;
+aggregate 358 → 160 ms). Under the v3.12.0 evaluation load (Docker, 1 CPU per BFF, 1,000 users, 10 runs)
+the BFFs' CPU fell 26% (proxy) and 33-35% (aggregate), below a hand-written Express BFF in the same runs.
+Run `bffgen generate` in existing projects to get the new HTTP client;
 the other two changes are in `src/index.js`, which bffgen does not overwrite.
 
 ### Changed

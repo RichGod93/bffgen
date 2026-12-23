@@ -176,6 +176,23 @@ uvicorn main:app --reload
 - **Opt-In Features** - Choose what you need with simple CLI flags
 - **Cross-Runtime** - Works for both Go and Node.js projects
 
+### ⏱️ Performance (Node.js, v3.13.0)
+
+v3.13.0 made the generated Express and Fastify BFFs cheaper to run. Generated projects reach backends over
+keep-alive `http`/`https` connections instead of `fetch`, Express rate-limit keys are cheaper to compute, and Fastify
+security headers are built once instead of per request. Measured under the same load as the v3.12.0 evaluation
+(Docker, 1 CPU / 512 MB per BFF, 1,000 users with 1 s think time, backends with 20 ms latency, 10 runs):
+
+| Scenario | Express CPU | Fastify CPU |
+|---|---:|---:|
+| Proxy one backend call | −26% vs v3.12.0 | −26% vs v3.12.0 |
+| Aggregate three backends | −33% vs v3.12.0 | −35% vs v3.12.0 |
+
+In the same runs, the generated BFFs used less CPU than a hand-written Express BFF given the same features, and
+typical (median-run) latency was at or below it. 0% errors throughout. One machine (Apple M1, Colima), so read
+these as relative numbers. An equivalence test of latency against the hand-written BFF was inconclusive because
+the host was noisy. See the [CHANGELOG](CHANGELOG.md#3130---2026-12-23) for details.
+
 ---
 
 ## 📦 Installation
