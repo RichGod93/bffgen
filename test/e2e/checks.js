@@ -66,6 +66,12 @@ const show = r => JSON.stringify({ status: r.status, body: r.body });
   r = await call('/api/users/empty');
   check('backend 204 passed through', r.status === 204 && r.body === '', show(r));
 
+  r = await call('/api/users/moved', { redirect: 'manual' });
+  check('backend redirect passed through, not followed', r.status === 302 && r.headers.get('location') === '/elsewhere', show(r));
+
+  r = await call('/api/users/gzipped');
+  check('gzip-compressed backend body decoded', r.status === 200 && r.body.compressed === true && r.headers.get('content-encoding') === null, show(r));
+
   r = await call('/api/users/42', { headers: { authorization: '' } });
   check('missing token -> 401', r.status === 401, show(r));
   check('401 has a WWW-Authenticate: Bearer challenge (RFC 9110)', /^Bearer\b/.test(r.headers.get('www-authenticate') || ''), r.headers.get('www-authenticate'));

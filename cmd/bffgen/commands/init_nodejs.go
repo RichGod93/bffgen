@@ -572,8 +572,9 @@ func createAdditionalMiddleware(projectName string, langType scaffolding.Languag
 			templateName = "middleware-validation.js.tmpl"
 			fileName = "validation.js"
 		case "logger":
-			templateName = "middleware-logger.js.tmpl"
-			fileName = "logger.js"
+			// Removed in 3.13: the file was never loaded, src/index.js already logs every request
+			fmt.Println("ℹ️  --middleware logger is no longer generated: every request is already logged by src/index.js")
+			continue
 		case "requestId":
 			templateName = "middleware-requestId.js.tmpl"
 			fileName = "requestId.js"

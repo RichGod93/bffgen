@@ -76,7 +76,7 @@ bffgen doctor
                     express, fastify (Node.js)
 
 # Node.js Specific
---middleware        validation,logger,requestId,all,none
+--middleware        validation,requestId,all,none
 --controller-type   basic, aggregator, both [default: both]
 --skip-tests        Don't generate test files
 --skip-docs         Don't generate API docs

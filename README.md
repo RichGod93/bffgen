@@ -6,9 +6,10 @@
 [![npm](https://img.shields.io/npm/v/bffgen.svg)](https://www.npmjs.com/package/bffgen)
 [![Release](https://img.shields.io/github/v/release/RichGod93/bffgen)](https://github.com/RichGod93/bffgen/releases/latest)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/RichGod93/bffgen)](https://go.dev/)
-[![Node Version](https://img.shields.io/badge/Node-18+-green.svg)](https://nodejs.org/)
+[![Node Version](https://img.shields.io/badge/Node-22.20+-green.svg)](https://nodejs.org/)
 [![Python Version](https://img.shields.io/badge/Python-3.10+-orange.svg)](https://python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25527285.svg)](https://doi.org/10.5281/zenodo.25527285)
 [![Python Support](https://img.shields.io/badge/Python-FastAPI-blue.svg)](https://github.com/RichGod93/bffgen)
 
 ---
@@ -175,6 +176,23 @@ uvicorn main:app --reload
 - **Opt-In Features** - Choose what you need with simple CLI flags
 - **Cross-Runtime** - Works for both Go and Node.js projects
 
+### ⏱️ Performance (Node.js, v3.13.0)
+
+v3.13.0 made the generated Express and Fastify BFFs cheaper to run. Generated projects reach backends over
+keep-alive `http`/`https` connections instead of `fetch`, Express rate-limit keys are cheaper to compute, and Fastify
+security headers are built once instead of per request. Measured under the same load as the v3.12.0 evaluation
+(Docker, 1 CPU / 512 MB per BFF, 1,000 users with 1 s think time, backends with 20 ms latency, 10 runs):
+
+| Scenario | Express CPU | Fastify CPU |
+|---|---:|---:|
+| Proxy one backend call | −26% vs v3.12.0 | −26% vs v3.12.0 |
+| Aggregate three backends | −33% vs v3.12.0 | −35% vs v3.12.0 |
+
+In the same runs, the generated BFFs used less CPU than a hand-written Express BFF given the same features, and
+typical (median-run) latency was at or below it. 0% errors throughout. One machine (Apple M1, Colima), so read
+these as relative numbers. An equivalence test of latency against the hand-written BFF was inconclusive because
+the host was noisy. See the [CHANGELOG](CHANGELOG.md#3130---2026-12-23) for details.
+
 ---
 
 ## 📦 Installation
@@ -201,7 +219,7 @@ Plug'n'Play.
 ### Package managers
 
 Node.js projects use the package manager that ran bffgen (`npx`, `pnpm dlx`, `yarn dlx`), else npm;
-`--pkg-manager npm|pnpm|yarn` chooses one. bffgen then installs the dependencies (`--skip-install`
+`--pkg-manager npm|pnpm|yarn` chooses one, and the interactive `bffgen init` asks (starting at that default). bffgen then installs the dependencies (`--skip-install`
 to skip) and writes its commands into the package.json scripts, README, Dockerfile and CI workflow.
 
 | | npm | pnpm | Yarn 4 |
@@ -694,7 +712,7 @@ bffgen init my-bff \
 # Custom middleware
 bffgen init my-bff \
   --lang nodejs-express \
-  --middleware validation,logger
+  --middleware validation,requestId
 ```
 
 ### Generated Files Summary
@@ -768,6 +786,13 @@ bffgen add-infra --all
 5. Open Pull Request
 
 ---
+
+## 📖 Citing bffgen
+
+bffgen is archived on Zenodo: [10.5281/zenodo.25527285](https://doi.org/10.5281/zenodo.25527285)
+(all versions). Version 3.12.0, the one evaluated in the author's MSc thesis, is
+[10.5281/zenodo.25527286](https://doi.org/10.5281/zenodo.25527286) (git tag `thesis-freeze`).
+GitHub's "Cite this repository" button uses [CITATION.cff](CITATION.cff).
 
 ## 📄 License
 

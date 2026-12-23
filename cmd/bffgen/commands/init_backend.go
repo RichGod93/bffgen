@@ -693,18 +693,18 @@ func showPostInitGuidance(projectName, runtime, framework string, backendService
 func promptMiddlewareSelection(reader *bufio.Reader) ([]string, error) {
 	fmt.Println("\n🔧 Which additional middleware would you like to include?")
 	fmt.Println("   (Authentication and Error Handling are always included)")
+	fmt.Println("   (Every request is logged by src/index.js; no logging middleware is needed)")
 	fmt.Println("\n   1) Request Validation")
-	fmt.Println("   2) Request Logging")
-	fmt.Println("   3) Request ID Tracking")
-	fmt.Println("   4) All of the above")
-	fmt.Println("   5) None (minimal setup)")
-	fmt.Print("\n✔ Select option (1-5) [4]: ")
+	fmt.Println("   2) Request ID Tracking")
+	fmt.Println("   3) Both")
+	fmt.Println("   4) None (minimal setup)")
+	fmt.Print("\n✔ Select option (1-4) [3]: ")
 
 	input, _ := reader.ReadString('\n')
 	input = strings.TrimSpace(input)
 
 	if input == "" {
-		input = "4" // Default to all middleware
+		input = "3" // Default to both
 	}
 
 	var selected []string
@@ -712,16 +712,14 @@ func promptMiddlewareSelection(reader *bufio.Reader) ([]string, error) {
 	case "1":
 		selected = []string{"validation"}
 	case "2":
-		selected = []string{"logger"}
-	case "3":
 		selected = []string{"requestId"}
+	case "3":
+		selected = []string{"validation", "requestId"}
 	case "4":
-		selected = []string{"validation", "logger", "requestId"}
-	case "5":
 		selected = []string{}
 	default:
-		fmt.Println("⚠️  Invalid option, defaulting to all middleware")
-		selected = []string{"validation", "logger", "requestId"}
+		fmt.Println("⚠️  Invalid option, defaulting to both")
+		selected = []string{"validation", "requestId"}
 	}
 
 	if len(selected) > 0 {
@@ -740,7 +738,7 @@ func parseMiddlewareFlag(flag string) []string {
 	}
 
 	if flag == "all" {
-		return []string{"validation", "logger", "requestId"}
+		return []string{"validation", "requestId"}
 	}
 
 	// Split by comma and trim spaces

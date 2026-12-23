@@ -19,7 +19,6 @@ function notFoundHandler(req, res) {
  * 4xx errors (e.g. invalid JSON bodies, status 400) keep their message; 5xx errors are logged
  * and, outside development, answered without details.
  */
-// eslint-disable-next-line no-unused-vars -- Express recognises error handlers by their 4 parameters
 function errorHandler(err, req, res, next) {
   if (res.headersSent) {
     return next(err);

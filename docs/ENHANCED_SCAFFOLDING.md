@@ -41,15 +41,14 @@ bffgen now generates production-ready Node.js BFF projects with controllers, ser
 
 - **Interactive Selection**: Choose middleware during `init`
 - **Always Included**: Authentication, Error Handling
-- **Optional**: Request Validation, Request Logging, Request ID Tracking
-- **CLI Flag Support**: `--middleware validation,logger,requestId` or `--middleware all`
+- **Optional**: Request Validation, Request ID Tracking (every request is logged by `src/index.js`; the `logger` option was removed in 3.13)
+- **CLI Flag Support**: `--middleware validation,requestId` or `--middleware all`
 
 **Files Created:**
 
 - `src/middleware/auth.js` (always)
 - `src/middleware/errorHandler.js` (always)
 - `src/middleware/validation.js` (optional)
-- `src/middleware/logger.js` (optional)
 - `src/middleware/requestId.js` (optional)
 
 ### 🧪 Test Infrastructure (Phase 4)
@@ -139,7 +138,7 @@ bffgen init my-bff \
 
 **New Flags:**
 
-- `--middleware`: Comma-separated list (validation,logger,requestId,all,none)
+- `--middleware`: Comma-separated list (validation,requestId,all,none)
 - `--controller-type`: Controller style (basic,aggregator,both) [default: both]
 - `--skip-tests`: Skip test file generation
 - `--skip-docs`: Skip API documentation generation
@@ -217,7 +216,6 @@ my-bff/
 **Added:**
 
 - `winston` - Logging
-- `morgan` - HTTP request logging
 - `swagger-ui-express` - serves `docs/openapi.json` (written by `bffgen generate`) at `/api-docs`
 - `jest` - Testing framework
 - `supertest` - HTTP testing
@@ -390,7 +388,7 @@ If you have an existing bffgen Node.js project:
 4. **Update package.json**:
    ```bash
    # Add new dependencies from template
-   npm install winston morgan swagger-ui-express jest supertest nock
+   npm install winston swagger-ui-express jest supertest nock
    ```
 
 ## Troubleshooting

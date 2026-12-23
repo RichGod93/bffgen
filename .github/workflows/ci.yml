@@ -107,6 +107,10 @@ jobs:
           - { lang: nodejs-fastify, pkg-manager: pnpm }
           - { lang: nodejs-express, pkg-manager: yarn }
           - { lang: nodejs-fastify, pkg-manager: yarn }
+          # Go: init -> generate -> build -> vet -> /health
+          - { lang: go-chi, pkg-manager: npm }
+          - { lang: go-echo, pkg-manager: npm }
+          - { lang: go-fiber, pkg-manager: npm }
     name: generated-projects (${{ matrix.lang }}, ${{ matrix.pkg-manager }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -44,8 +44,9 @@ async function buildApp() {
     exposedHeaders: ['X-CSRF-Token']
   });
 
-  // Security headers
-  await fastify.register(require('@fastify/helmet'), {
+  // Security headers: the helmet middleware is built once here and applied to every response
+  // (@fastify/helmet would rebuild it on each request)
+  const securityHeaders = require('helmet')({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
@@ -58,6 +59,7 @@ async function buildApp() {
       }
     }
   });
+  fastify.addHook('onRequest', (request, reply, done) => securityHeaders(request.raw, reply.raw, done));
 
   // Rate limiting, per client IP, in memory (one process). For several instances, give
   // @fastify/rate-limit a shared store, e.g. `redis: new (require('ioredis'))(process.env.REDIS_URL)`

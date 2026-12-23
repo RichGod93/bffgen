@@ -48,7 +48,7 @@ const FORWARDED_REQUEST_HEADERS = [
 ];
 
 // Backend response headers passed back to clients. content-length and content-encoding are
-// left to the framework because fetch has already decoded the body.
+// left to the framework because the HTTP client has already decoded the body.
 const FORWARDED_RESPONSE_HEADERS = [
   'cache-control',
   'content-type',

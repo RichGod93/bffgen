@@ -2,7 +2,8 @@ package commands
 
 import (
 	"fmt"
-	"strings"
+	"sort"
+	"time"
 
 	"github.com/RichGod93/bffgen/v3/internal/registry"
 	"github.com/spf13/cobra"
@@ -10,68 +11,65 @@ import (
 
 var updateDepsCmd = &cobra.Command{
 	Use:   "update-deps",
-	Short: "Update dependency versions in the manifest",
-	Long: `Update dependency versions in the manifest file (versions.yaml).
+	Short: "Check the dependency manifest against npm and PyPI",
+	Long: `Check the dependency versions bffgen pins (versions.yaml) against the npm and PyPI registries.
 
-This command will fetch the latest stable versions from npm and PyPI registries
-and update the internal version manifest. This ensures all generated projects
-use the latest stable dependencies.
+For each package it reports the newest stable release that has been published for at
+least --min-age days (default 7), is not deprecated or yanked, and is not newer than the
+registry's "latest" tag. Brand-new releases are skipped on purpose: Yarn 4 refuses versions
+under a day old, and new releases are where compromised packages show up.
+
+versions.yaml is built into the bffgen binary, so this command changes nothing; it lists
+the versions a maintainer would pin in the next bffgen release.
 
 Examples:
-  # Update all dependencies
+  # Check all runtimes
   bffgen update-deps
 
-  # Dry run to see what would be updated
-  bffgen update-deps --dry-run
-
-  # Update only Node.js dependencies
+  # Only the Express dependencies
   bffgen update-deps --runtime nodejs-express
 
-Note: This command is typically run by maintainers, not end users.
-Generated projects will automatically use the updated versions.`,
+  # Consider releases from the last two weeks too old to trust
+  bffgen update-deps --min-age 14`,
 	RunE: runUpdateDeps,
 }
 
 var (
 	updateDryRun  bool
 	updateRuntime string
+	updateMinAge  int
 )
 
 func init() {
-	updateDepsCmd.Flags().BoolVar(&updateDryRun, "dry-run", false, "Show what would be updated without making changes")
-	updateDepsCmd.Flags().StringVar(&updateRuntime, "runtime", "", "Update only a specific runtime (e.g., nodejs-express)")
+	updateDepsCmd.Flags().BoolVar(&updateDryRun, "dry-run", false, "No effect (kept for compatibility: update-deps never writes)")
+	_ = updateDepsCmd.Flags().MarkHidden("dry-run")
+	updateDepsCmd.Flags().StringVar(&updateRuntime, "runtime", "", "Check only a specific runtime (e.g., nodejs-express)")
+	updateDepsCmd.Flags().IntVar(&updateMinAge, "min-age", int(registry.DefaultMinAge/(24*time.Hour)), "Minimum age in days of a suggested release (0 = newest stable)")
 }
 
 func runUpdateDeps(cmd *cobra.Command, args []string) error {
-	fmt.Println("🔄 Fetching latest dependency versions...")
-	fmt.Println()
+	if updateMinAge < 0 {
+		return fmt.Errorf("--min-age must be 0 or more days")
+	}
+	minAge := time.Duration(updateMinAge) * 24 * time.Hour
 
-	// Load current manifest
 	manifest, err := registry.LoadManifest()
 	if err != nil {
 		return fmt.Errorf("failed to load manifest: %w", err)
 	}
 
-	fmt.Printf("📋 Current manifest version: %s\n", manifest.Metadata.Version)
-	fmt.Printf("📅 Last updated: %s\n", manifest.Metadata.LastUpdated)
-	fmt.Println()
+	fmt.Printf("🔄 Checking dependency versions (releases at least %d day(s) old)...\n\n", updateMinAge)
+	fmt.Printf("📋 Manifest version: %s\n", manifest.Metadata.Version)
+	fmt.Printf("📅 Last updated: %s\n\n", manifest.Metadata.LastUpdated)
 
-	// Get list of runtimes to update
 	runtimesToUpdate := manifest.GetRuntimes()
 	if updateRuntime != "" {
 		runtimesToUpdate = []string{updateRuntime}
 	}
 
-	if updateDryRun {
-		fmt.Println("🔍 DRY RUN MODE - No changes will be made")
-		fmt.Println()
-	}
-
-	// Initialize registry clients
 	npmClient := registry.NewNPMClient()
 	pypiClient := registry.NewPyPIClient()
 
-	// Initialize cache
 	cache, err := registry.NewVersionCache()
 	if err != nil {
 		fmt.Printf("⚠️  Warning: Failed to initialize cache: %v\n", err)
@@ -85,51 +83,47 @@ func runUpdateDeps(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		fmt.Printf("📦 Updating %s (%d packages)...\n", rt, len(versions))
+		fmt.Printf("📦 %s (%d packages)\n", rt, len(versions))
 
+		// Cached per minimum age, so a pick made under another --min-age is not reused
+		cacheKey := fmt.Sprintf("%s@min-age-%dd", rt, updateMinAge)
 		updated := 0
+		packages := make([]string, 0, len(versions))
 		for pkg := range versions {
-			// Try cache first
+			packages = append(packages, pkg)
+		}
+		sort.Strings(packages)
+		for _, pkg := range packages {
 			var newVersion string
 			var cached bool
-
 			if cache != nil {
-				newVersion, cached = cache.Get(rt, pkg)
-				if cached && rt != "python-fastapi" {
-					newVersion = strings.TrimPrefix(newVersion, "^") // cached by bffgen < 3.11
-				}
+				newVersion, cached = cache.Get(cacheKey, pkg)
 			}
 
 			if !cached {
-				// Fetch from registry
 				var fetchErr error
 				if rt == "python-fastapi" {
-					newVersion, fetchErr = pypiClient.GetLatestVersionWithRange(pkg)
+					newVersion, fetchErr = pypiClient.GetSettledVersionWithRange(pkg, minAge)
 				} else {
-					newVersion, fetchErr = npmClient.GetLatestVersion(pkg) // exact: generated projects pin exact versions
+					newVersion, fetchErr = npmClient.GetSettledVersion(pkg, minAge) // exact: generated projects pin exact versions
 				}
-
 				if fetchErr != nil {
-					fmt.Printf("  ⚠️  %s: %v\n", pkg, fetchErr)
+					fmt.Printf("  ⚠️  %v\n", fetchErr)
 					continue
 				}
-
-				// Cache the result
 				if cache != nil {
-					if err := cache.Set(rt, pkg, newVersion); err != nil {
+					if err := cache.Set(cacheKey, pkg, newVersion); err != nil {
 						fmt.Printf("  ⚠️  failed to cache %s: %v\n", pkg, err)
 					}
 				}
 			}
 
-			oldVersion := versions[pkg]
-			if oldVersion != newVersion {
+			if oldVersion := versions[pkg]; oldVersion != newVersion {
+				suffix := ""
 				if cached {
-					fmt.Printf("  ✓ %s: %s → %s (cached)\n", pkg, oldVersion, newVersion)
-				} else {
-					fmt.Printf("  ✓ %s: %s → %s\n", pkg, oldVersion, newVersion)
+					suffix = " (cached)"
 				}
-				versions[pkg] = newVersion
+				fmt.Printf("  ↑ %s: %s → %s%s\n", pkg, oldVersion, newVersion, suffix)
 				updated++
 				totalUpdates++
 			}
@@ -138,27 +132,17 @@ func runUpdateDeps(cmd *cobra.Command, args []string) error {
 		if updated == 0 {
 			fmt.Printf("  ✓ All packages up to date\n")
 		} else {
-			fmt.Printf("  Updated %d packages\n", updated)
+			fmt.Printf("  %d newer version(s) available\n", updated)
 		}
 		fmt.Println()
 	}
 
 	if totalUpdates == 0 {
-		fmt.Println("✅ All dependencies are already up to date!")
+		fmt.Println("✅ All dependencies are up to date.")
 		return nil
 	}
-
-	if updateDryRun {
-		fmt.Printf("🔍 Would update %d package versions (dry run - not saved)\n", totalUpdates)
-		return nil
-	}
-
-	fmt.Printf("✅ Successfully updated %d package versions\n", totalUpdates)
-	fmt.Println()
-	fmt.Println("ℹ️  Note: Manifest file (versions.yaml) has been updated in memory.")
-	fmt.Println("   To persist changes, the manifest file needs to be regenerated.")
-	fmt.Println("   This will be automated in a future update.")
-
+	fmt.Printf("ℹ️  %d newer version(s) available. versions.yaml is built into bffgen, so nothing was changed;\n", totalUpdates)
+	fmt.Println("   maintainers pin these in internal/registry/versions.yaml for the next release.")
 	return nil
 }
 

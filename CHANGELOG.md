@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.13.0] - 2026-12-23
+
+Generated Node.js BFFs use about a third less CPU per proxied request and up to half less per
+aggregate (measured locally against v3.12.0, 100 concurrent requests, 20 ms backends; CPU time per
+1,000 requests: Express proxy 165 → 112 ms, aggregate 367 → 212 ms; Fastify proxy 162 → 112 ms,
+aggregate 358 → 160 ms). Under the v3.12.0 evaluation load (Docker, 1 CPU per BFF, 1,000 users, 10 runs)
+the BFFs' CPU fell 26% (proxy) and 33-35% (aggregate), below a hand-written Express BFF in the same runs.
+Run `bffgen generate` in existing projects to get the new HTTP client;
+the other two changes are in `src/index.js`, which bffgen does not overwrite.
+
+### Changed
+- **HTTP client** (`src/services/httpClient.js`, runtime 2): Node's `http`/`https` modules with one
+  keep-alive connection pool per protocol instead of `fetch`. The per-attempt timeout (covering the
+  body), retries and error codes (504/503/502) are unchanged. **Behaviour change:** backend redirects
+  (3xx) are now passed to the client with their `Location` header instead of being followed, as the
+  Python target already did. gzip, deflate and br bodies are decoded.
+- **Express rate limiter**: IPv4 and IPv4-mapped client addresses are keyed without parsing them as
+  IPv6 (the main per-request cost of express-rate-limit 8); other addresses still go through
+  `ipKeyGenerator` (/56 subnets). The keys are the same as the library's default.
+- **Fastify security headers**: helmet is built once at startup and applied in an `onRequest` hook,
+  instead of `@fastify/helmet`, which rebuilt it on every request. The headers are byte-identical;
+  `@fastify/helmet` is replaced by `helmet` 9.0.0 in the dependencies.
+- **`bffgen update-deps`** suggests only releases published at least `--min-age` days ago (default 7;
+  `0` = newest), skipping pre-releases, deprecated (npm) and yanked (PyPI) versions, never above the
+  `latest` tag. Its help and output now say that it reports and changes nothing (versions.yaml is
+  built into bffgen); `--dry-run` is accepted but has no effect.
+
+### Added
+- **TUI**: `bffgen init` asks for the package manager (npm, pnpm, Yarn) for Express and Fastify
+  projects, starting at the one that launched bffgen. Skipped when `--pkg-manager` is given.
+- `CITATION.cff`, Zenodo DOI badge and a "Citing bffgen" section in the README.
+- e2e checks: backend redirect passed through, gzip-compressed backend body decoded.
+- CI: the Go targets (chi, echo, fiber) are now generated, built, vetted and started (`/health`) on
+  every pull request, next to the Node.js and Python end-to-end runs.
+
+### Removed
+- **`--middleware logger`** and `morgan`: the generated `src/middleware/logger.js` was never loaded
+  (every request is already logged by `src/index.js`) and logged all request headers, `Authorization`
+  included, in development. The option now prints a notice; `--middleware all` means `validation`
+  and `requestId`.
+
+### Fixed
+- TUI: Esc returns to the screen actually shown before (from CORS it always went to the Go framework
+  screen).
+- `update-deps`: versions of scoped npm packages (`@scope/name`) were never cached.
+- TUI: typing `q` in the CORS origins field quit `init`; `q` now quits only on the selection screens.
+- `init` reported "Go: Not installed" on machines with Go (it ran `go --version`; Go's command is
+  `go version`).
+- Express error handler: stale `eslint-disable` comment (the only ESLint warning in new projects).
+
 ## [3.12.0] - 2026-12-22
 
 Generated Node.js projects move to Express 5 and current majors of their dependencies, serve API docs

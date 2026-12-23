@@ -8,9 +8,9 @@
 # Update with: bffgen update-deps
 
 metadata:
-  version: "3.12.0"
-  last_updated: "2026-12-22T00:00:00Z"
-  bffgen_version: "3.12.0"
+  version: "3.13.0"
+  last_updated: "2026-12-23T00:00:00Z"
+  bffgen_version: "3.13.0"
 
 # Node.js Express Runtime
 nodejs-express:
@@ -30,7 +30,6 @@ nodejs-express:
   # Utilities
   dotenv: "18.0.10"
   winston: "3.19.0"
-  morgan: "1.12.1"
   
   # API Documentation
   swagger-ui-express: "5.0.1"
@@ -55,7 +54,6 @@ nodejs-fastify:
   
   # Official Fastify Plugins
   "@fastify/cors": "11.4.3"
-  "@fastify/helmet": "13.2.1"
   "@fastify/rate-limit": "11.3.0"
   "@fastify/jwt": "10.2.9"
   # 11.x loads `cookie` with a dynamic import(), which Jest cannot run without --experimental-vm-modules
@@ -64,6 +62,9 @@ nodejs-fastify:
   "@fastify/swagger": "9.10.0"
   "@fastify/swagger-ui": "6.1.5"
   
+  # Security headers (helmet itself: built once at startup, see index.js)
+  helmet: "9.0.0"
+
   # Utilities
   fastify-plugin: "6.0.1"
   jsonwebtoken: "9.0.3"
