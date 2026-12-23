@@ -1,7 +1,8 @@
 # Design: Apollo Server target (`nodejs-apollo`), v3.15
 
-Status: draft for review (2026-12-23). Nothing here is implemented yet; `bffgen init --lang
-nodejs-apollo` stops with "not available yet" until the acceptance criteria at the end pass.
+Status: accepted 2026-12-23; in progress on release/v3.15.0 (steps 1-2 done). `bffgen init --lang
+nodejs-apollo` stops with "not available yet" until the acceptance criteria at the end pass
+(`BFFGEN_PREVIEW_APOLLO=1` lifts that for bffgen's own tests until then).
 
 ## Goal
 
@@ -31,8 +32,9 @@ Same base as the Express target (Helmet, CORS, rate limiting, health and readine
 shutdown, logger, ESLint 9 flat config, Jest), plus:
 
 ```
-src/index.js                          Express app; mounts Apollo at /graphql (bffgen:begin/end markers
-                                      only around the generated imports)
+src/index.js                          Express app (the Express target's, rendered with GraphQL on);
+                                      mounts src/graphql/server.js at /graphql
+src/graphql/server.js                 yours: Apollo Server setup; created once
 src/graphql/schema.generated.graphql  generated from the config
 src/graphql/resolvers.generated.js    generated from the config
 src/graphql/schema.graphql            yours: extra types and fields; created once, never overwritten
@@ -45,6 +47,20 @@ Regeneration uses the existing hash manifest (`.bffgen/generated.json`): generat
 until you edit them, `--force` regenerates with a `.bak`. Your two files are created only if absent.
 Apollo's landing page and introspection are on outside production and off when `NODE_ENV=production`;
 Apollo's CSRF prevention stays on (its default).
+
+## Found while implementing
+
+- Apollo Server 6 is ESM-only (`"type": "module"`). Node loads it from CommonJS with `require()`,
+  but Jest only does so with VM modules on Node 24.9+. Apollo projects therefore run Jest as
+  `node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js`
+  and declare `"engines": { "node": ">=24.9.0" }` (Express and Fastify projects keep 22.20+).
+- Apollo must be started before `expressMiddleware()` is created, while `src/index.js` exports the
+  app synchronously for tests: `server.js` starts it once and `/graphql` requests wait for that.
+- Apollo Sandbox (GET /graphql outside production) loads from Apollo's CDN, so that page alone is
+  served without the Content-Security-Policy; all other responses keep it.
+- `versions.yaml`: the `nodejs-apollo` section lists only the GraphQL packages and is merged with
+  the Express section, so shared pins cannot drift. `@apollo/server` is 6.0.0: 6.0.1 is less than
+  7 days old.
 
 ## Schema from the config
 

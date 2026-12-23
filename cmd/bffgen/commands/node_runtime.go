@@ -40,6 +40,11 @@ var nodeRuntimeFiles = []runtimeFile{
 	{template: "auth.js.tmpl", version: 2, path: filepath.Join("src", "middleware", "auth.js")},
 }
 
+// apolloRuntimeFiles are written, in addition to nodeRuntimeFiles, for Apollo (nodejs-apollo) projects
+var apolloRuntimeFiles = []runtimeFile{
+	{template: "graphql-runtime.js.tmpl", version: 1, path: filepath.Join("src", "utils", "graphql.js")},
+}
+
 // pythonRuntimeFiles are written by init and kept current by generate (templates under python/common)
 var pythonRuntimeFiles = []runtimeFile{
 	{template: "upstream.py.tmpl", version: 3, path: filepath.Join("utils", "upstream.py")},
@@ -78,14 +83,20 @@ func runtimeConflict(actions []runtimeAction, path string) string {
 // ensureNodeRuntimeFiles keeps the Node.js runtime files in projectDir current (see ensureRuntimeFiles)
 func ensureNodeRuntimeFiles(projectDir, framework string, write bool) ([]runtimeAction, error) {
 	langType := scaffolding.LanguageNodeExpress
-	if framework == "fastify" {
+	files := nodeRuntimeFiles
+	switch framework {
+	case "fastify":
 		langType = scaffolding.LanguageNodeFastify
+	case "apollo":
+		// Apollo projects are Express projects that also serve /graphql
+		framework = "express"
+		files = append(append([]runtimeFile{}, nodeRuntimeFiles...), apolloRuntimeFiles...)
 	}
 	loader := templates.NewTemplateLoader(langType)
 	render := func(name string) (string, error) {
 		return loader.RenderTemplate(framework, name, &templates.TemplateData{Framework: framework})
 	}
-	return ensureRuntimeFiles(projectDir, nodeRuntimeFiles, render, write)
+	return ensureRuntimeFiles(projectDir, files, render, write)
 }
 
 // ensurePythonRuntimeFiles keeps the Python runtime files in projectDir current (see ensureRuntimeFiles)

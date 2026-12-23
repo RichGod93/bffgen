@@ -1,0 +1,60 @@
+/**
+ * Apollo Server for this BFF, served by Express at /graphql (see src/index.js).
+ * bffgen creates this file once and does not change it afterwards.
+ *
+ * Schema: schema.generated.graphql (from bffgen.config.json, kept current by `bffgen generate`)
+ * plus your schema.graphql. Resolvers: resolvers.generated.js plus your resolvers.js.
+ * Backends are called through src/utils/graphql.js and src/utils/upstream.js, so every field gets
+ * its backend's timeout, retries and circuit breaker.
+ * Introspection and the landing page (Apollo Sandbox) are off when NODE_ENV=production.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { ApolloServer } = require('@apollo/server');
+const { ApolloServerPluginLandingPageDisabled } = require('@apollo/server/plugin/disabled');
+const { expressMiddleware } = require('@as-integrations/express5');
+const { createContext } = require('../utils/graphql');
+const generatedResolvers = require('./resolvers.generated');
+const resolvers = require('./resolvers');
+
+const production = process.env.NODE_ENV === 'production';
+
+// A schema file that holds only comments (as your schema.graphql does at first) is skipped
+function readSchema(file) {
+  const text = fs.readFileSync(path.join(__dirname, file), 'utf8');
+  return /^\s*[^#\s]/m.test(text) ? text : null;
+}
+
+const apollo = new ApolloServer({
+  typeDefs: [readSchema('schema.generated.graphql'), readSchema('schema.graphql')].filter(Boolean),
+  resolvers: [generatedResolvers, resolvers],
+  introspection: !production,
+  plugins: production ? [ApolloServerPluginLandingPageDisabled()] : []
+});
+
+let handler;
+const started = apollo.start().then(() => {
+  handler = expressMiddleware(apollo, { context: async ({ req }) => createContext(req) });
+});
+started.catch(error => {
+  // An invalid schema (e.g. a type in schema.graphql that does not exist) stops the server
+  console.error(`Apollo Server failed to start: ${error.message}`);
+  process.exit(1);
+});
+
+/**
+ * Express handler for /graphql. Requests that arrive while Apollo is starting wait for it.
+ */
+function graphqlHandler(req, res, next) {
+  started.then(() => handler(req, res, next), next);
+}
+
+/**
+ * Stop Apollo Server (on shutdown, and after tests)
+ */
+function stopGraphQL() {
+  return apollo.stop();
+}
+
+module.exports = { graphqlHandler, stopGraphQL };

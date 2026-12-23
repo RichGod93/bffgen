@@ -42,6 +42,9 @@ func createProjectDirectories(projectName string, langType scaffolding.LanguageT
 			filepath.Join(projectName, "tests", "unit"),
 			filepath.Join(projectName, "tests", "integration"),
 		}
+		if langType == scaffolding.LanguageNodeApollo {
+			dirs = append(dirs, filepath.Join(projectName, "src", "graphql"))
+		}
 	}
 
 	for _, dir := range dirs {
@@ -63,7 +66,7 @@ func createDependencyFilesWithOptions(projectName string, langType scaffolding.L
 	switch langType {
 	case scaffolding.LanguageGo:
 		return createGoModFile(projectName, framework)
-	case scaffolding.LanguageNodeExpress, scaffolding.LanguageNodeFastify:
+	case scaffolding.LanguageNodeExpress, scaffolding.LanguageNodeFastify, scaffolding.LanguageNodeApollo:
 		// package.json is rendered from package.json.tmpl together with the main file
 		return nil
 	case scaffolding.LanguagePythonFastAPI:
@@ -83,6 +86,8 @@ func createMainFileWithOptions(projectName string, langType scaffolding.Language
 		return createNodeExpressMainFileWithOptions(projectName, backendServs, opts)
 	case scaffolding.LanguageNodeFastify:
 		return createNodeFastifyMainFileWithOptions(projectName, backendServs, opts)
+	case scaffolding.LanguageNodeApollo:
+		return createNodeApolloMainFileWithOptions(projectName, backendServs, opts)
 	case scaffolding.LanguagePythonFastAPI:
 		return createFastAPIMainFile(projectName, opts)
 	default:

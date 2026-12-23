@@ -51,7 +51,7 @@ func nodeSetting(key, def string) string {
 
 // isNodeLanguage reports whether the runtime is one of the Node.js targets that get a package.json.
 func isNodeLanguage(lang scaffolding.LanguageType) bool {
-	return lang == scaffolding.LanguageNodeExpress || lang == scaffolding.LanguageNodeFastify
+	return lang == scaffolding.LanguageNodeExpress || lang == scaffolding.LanguageNodeFastify || lang == scaffolding.LanguageNodeApollo
 }
 
 // firstInstallEnv is the environment for the first install of a new project:

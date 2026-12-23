@@ -94,7 +94,7 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 
 	// Handle middleware selection (Node.js only)
 	var selectedMiddleware []string
-	if langType == scaffolding.LanguageNodeExpress || langType == scaffolding.LanguageNodeFastify {
+	if isNodeLanguage(langType) {
 		if opts.MiddlewareFlag != "" {
 			// Use flag value
 			selectedMiddleware = parseMiddlewareFlag(opts.MiddlewareFlag)
@@ -165,8 +165,12 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 		// Skip createBFFConfig and createReadme for Python as we have Python-specific versions
 	} else {
 		// Generate additional middleware files for Node.js projects
-		if (langType == scaffolding.LanguageNodeExpress || langType == scaffolding.LanguageNodeFastify) && len(selectedMiddleware) > 0 {
-			if err := createAdditionalMiddleware(projectName, langType, framework, selectedMiddleware); err != nil {
+		if isNodeLanguage(langType) && len(selectedMiddleware) > 0 {
+			middlewareLang, middlewareFramework := langType, framework
+			if langType == scaffolding.LanguageNodeApollo {
+				middlewareLang, middlewareFramework = scaffolding.LanguageNodeExpress, "express" // Apollo is served by Express
+			}
+			if err := createAdditionalMiddleware(projectName, middlewareLang, middlewareFramework, selectedMiddleware); err != nil {
 				fmt.Printf("⚠️  Warning: Could not create additional middleware: %v\n", err)
 			}
 		}
@@ -184,7 +188,7 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 	}
 
 	// Save controller type preference for generate command
-	if langType == scaffolding.LanguageNodeExpress || langType == scaffolding.LanguageNodeFastify {
+	if isNodeLanguage(langType) {
 		saveControllerTypePreference(projectName, opts.ControllerType)
 	}
 
@@ -652,7 +656,11 @@ func showPostInitGuidance(projectName, runtime, framework string, backendService
 		fmt.Println("   3. Configure environment: cp .env.example .env")
 		fmt.Println("   4. Edit .env with your backend URLs")
 		fmt.Printf("   5. Start development: %s\n", pm.Run("dev"))
-		fmt.Println("   6. View API docs: http://localhost:8080/api-docs")
+		if runtime == string(scaffolding.LanguageNodeApollo) {
+			fmt.Println("   6. Query it: http://localhost:8080/graphql (Apollo Sandbox outside production)")
+		} else if !opts.SkipDocs {
+			fmt.Println("   6. View API docs: http://localhost:8080/api-docs")
+		}
 
 	} else if strings.HasPrefix(runtime, "python") {
 		fmt.Println("   2. Create a virtual environment: python -m venv venv && source venv/bin/activate")
