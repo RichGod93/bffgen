@@ -98,6 +98,13 @@ releasing the next patch version.
   create and approve pull requests*, so the weekly `update-deps.yml` can open its pull request. Without
   it the workflow pushes the `deps/versions-<date>` branch and links it in the run summary.
 
+## README demo
+
+`docs/demo/demo.gif` is recorded from `docs/demo/demo.tape` with [VHS](https://github.com/charmbracelet/vhs)
+(`brew install vhs`), using the bffgen of the checkout. Re-record it on the release branch when the
+output of `init` or `generate` changes: `vhs docs/demo/demo.tape` (port 8080 and 4001-4003 free).
+`docs/demo/social-preview.png` is the repository's social preview (Settings → General → Social preview).
+
 ## Dependency versions of generated projects
 
 `internal/registry/versions.yaml` pins every dependency of generated projects (exact versions for

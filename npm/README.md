@@ -11,6 +11,8 @@ roles, rate limiting, timeouts, retries and circuit breakers already wired in. G
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/RichGod93/bffgen/blob/master/LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25527285.svg)](https://doi.org/10.5281/zenodo.25527285)
 
+![bffgen init, an aggregate in bffgen.config.json, bffgen generate, and one request that combines three backends](https://raw.githubusercontent.com/RichGod93/bffgen/master/docs/demo/demo.gif)
+
 ## Quick start
 
 ```bash

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <!-- GitHub social preview (Settings > General > Social preview); PNG: docs/demo/social-preview.png -->
+  <rect width="1280" height="640" fill="#1e1e2e"/>
+  <rect x="0" y="0" width="1280" height="8" fill="#cba6f7"/>
+  <text x="96" y="196" font-family="Menlo, SF Mono, monospace" font-size="104" font-weight="700" fill="#cdd6f4">bffgen</text>
+  <text x="100" y="268" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="40" fill="#cdd6f4">Generate a Backend-for-Frontend from a config file</text>
+  <text x="100" y="326" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" fill="#a6adc8">Express · Fastify · FastAPI   —   proxy, aggregation, JWT auth and roles,</text>
+  <text x="100" y="368" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" fill="#a6adc8">timeouts, retries and circuit breakers</text>
+  <rect x="96" y="430" width="560" height="92" rx="14" fill="#313244"/>
+  <text x="128" y="490" font-family="Menlo, SF Mono, monospace" font-size="36" fill="#a6e3a1">$</text>
+  <text x="166" y="490" font-family="Menlo, SF Mono, monospace" font-size="36" fill="#cdd6f4">npm create bff my-bff</text>
+  <text x="1184" y="580" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" fill="#7f849c">github.com/RichGod93/bffgen</text>
+</svg>

@@ -84,8 +84,8 @@ func (m Model) viewFrameworkSelection() string {
 		description string
 	}{
 		{"chi", "Lightweight, composable router"},
-		{"echo", "High performance, minimalist framework"},
-		{"fiber", "Express-inspired, fastest Go web framework"},
+		{"echo", "Not generated yet: you get the Chi server"},
+		{"fiber", "Not generated yet: you get the Chi server"},
 	}
 
 	for i, fw := range frameworks {

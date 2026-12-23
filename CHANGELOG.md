@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.14.2] - 2026-12-23
+
+### Changed
+- `bffgen init` defaults to Node.js (Express): it is now first in the interactive language list and
+  option 1 of the `--no-tui` prompt (it was Go). Go is listed as "Go (Chi, experimental)", and the
+  Echo and Fiber choices say that they get the Chi server for now. `--lang` is unaffected.
+- README: a first screen that says what bffgen generates, a recorded demo (`docs/demo/demo.gif`:
+  `bffgen init`, an aggregate in the config, `bffgen generate`, one request combining three backends),
+  a three-line `npm create bff` quick start and a feature list; fewer badges. Removed an outdated
+  "Example Output" that showed Go output and claimed encrypted JWTs, sessions and CSRF protection, which
+  no target implements. The npm README matches.
+- npm: `funding` (GitHub Sponsors) in `bffgen` and `create-bff`.
+
+### Fixed
+- `bffgen init --no-tui` without `--lang`: choosing any language other than Go failed with
+  "open <name>/src/index.js: no such file or directory", because the project folders were created
+  before the language was asked. They are now created after it. The Go framework prompt also falls
+  back to chi when the saved default framework (`~/.bffgen/bffgen.yaml`) is not a Go framework.
+
+### Added
+- `docs/demo/`: the VHS script that records the demo (`vhs docs/demo/demo.tape`) with its sample
+  backends, and the repository's social preview image.
+
 ## [3.14.1] - 2026-12-23
 
 ### Fixed

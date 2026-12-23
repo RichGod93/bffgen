@@ -12,6 +12,8 @@ run `bffgen generate`, and your own code survives regeneration.
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25527285.svg)](https://doi.org/10.5281/zenodo.25527285)
 
+![bffgen init, an aggregate in bffgen.config.json, bffgen generate, and one request that combines three backends](docs/demo/demo.gif)
+
 ```bash
 npm create bff my-bff        # asks for framework, package manager, CORS origins and middleware
 cd my-bff && npm run dev     # or pnpm dev / yarn dev
