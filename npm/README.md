@@ -59,7 +59,8 @@ Or install it globally (`npm install -g bffgen`, `pnpm add -g bffgen`), then run
   ([details](https://github.com/RichGod93/bffgen/blob/master/docs/OBSERVABILITY.md)).
 <!-- readme:end:features -->
 
-Go support is experimental (a Chi proxy server with CORS and a health check).
+Go support is experimental (a Chi proxy server with JWT auth and roles, rate limiting, timeouts, retries
+and circuit breakers; no aggregation yet).
 
 ## Package managers
 

@@ -70,6 +70,7 @@ func initializeProjectWithTUIConfig(
 
 	// Generate CORS config
 	corsConfig := generateCORSConfigWithLang(corsOrigins, framework, langType)
+	opts.CORSOrigins = corsOrigins
 
 	// Copy auth package for Go
 	if langType == scaffolding.LanguageGo {
@@ -130,7 +131,7 @@ func initializeProjectWithTUIConfig(
 	} else {
 		// Create BFF config (Node.js projects use bffgen.config.json, written with the main file) and README
 		if !isNodeLanguage(langType) {
-			if err := createBFFConfig(projectName, services); err != nil {
+			if err := createBFFConfig(projectName, services, corsOrigins); err != nil {
 				return fmt.Errorf("failed to create bff.config.yaml: %w", err)
 			}
 		}

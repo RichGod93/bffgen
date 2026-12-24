@@ -84,7 +84,7 @@ func createDependencyFilesWithOptions(projectName string, langType scaffolding.L
 func createMainFileWithOptions(projectName string, langType scaffolding.LanguageType, framework string, corsConfig string, backendServs []types.BackendService, opts ProjectOptions) error {
 	switch langType {
 	case scaffolding.LanguageGo:
-		return createGoMainFile(projectName, framework, corsConfig)
+		return createGoMainFile(projectName, framework, opts.CORSOrigins)
 	case scaffolding.LanguageNodeExpress:
 		return createNodeExpressMainFileWithOptions(projectName, backendServs, opts)
 	case scaffolding.LanguageNodeFastify:

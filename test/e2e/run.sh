@@ -62,6 +62,18 @@ production_introspection_off() {
   [ "$code" = 400 ] && grep -q "introspection is not allowed" "$work/introspection.json" && [ "$sandbox" != 200 ]
 }
 
+# go_production_refuses <JWT_SECRET> <message>: the Go server stops at start-up with message when
+# ENVIRONMENT=production and JWT_SECRET is the given value
+go_production_refuses() {
+  local p=$((port + 5)) pid
+  ENVIRONMENT=production JWT_SECRET="$1" PORT=$p "$work/server" >"$work/production.log" 2>&1 & pid=$!
+  for _ in $(seq 50); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+  if kill -0 $pid 2>/dev/null; then
+    kill $pid; wait $pid 2>/dev/null; echo "still running"; return 1
+  fi
+  cat "$work/production.log"; grep -q "$2" "$work/production.log"
+}
+
 # rate_limited <env...> -- <command...>: a server started with a limit of 3 (the env given) answers
 # requests without a token with 429 and Retry-After once over the limit, counting the 401s before
 # it; its health check still answers 200
@@ -71,7 +83,7 @@ rate_limited() {
   env PORT=$p METRICS_PORT=0 JWT_SECRET=testsecret "${env[@]}" "$@" --port "$p" >"$work/ratelimit.log" 2>&1 & pid=$!
   for _ in $(seq 100); do curl -fs "localhost:$p/health" >/dev/null && break; sleep 0.2; done
   for _ in 1 2 3 4; do
-    if [ "$kind" = apollo ]; then
+    if [ "${kind:-}" = apollo ]; then
       code=$(curl -s -o /dev/null -D "$work/ratelimit.headers" -w '%{http_code}' -X POST -H 'content-type: application/json' \
         -d '{"query":"{ getUsers(id: \"42\") }"}' "localhost:$p/graphql")
     else
@@ -202,7 +214,12 @@ case "$lang" in
     step "go build (e2e backends)" go build -o "$work/server" .
     step "go vet (e2e backends)" go vet ./...
     step "gofmt clean" sh -c '[ -z "$(gofmt -l .)" ]'
-    start=(env PORT="$port" "$work/server")
+    step "routes with requiresAuth/roles use internal/bff" sh -c 'grep -q "auth.Require(\"admin\", \"support\")" main.go && grep -q "bff.RateLimit" main.go'
+    step "production: refuses to start without JWT_SECRET" go_production_refuses "" "JWT_SECRET must be set"
+    step "production: refuses a bffgen placeholder secret" go_production_refuses change-this-secret-in-production-use-at-least-32-characters "JWT_SECRET is a bffgen placeholder"
+    step "production: refuses a short JWT_SECRET" go_production_refuses short "JWT_SECRET must be at least 32"
+    step "rate limit: 429 once over the limit, 401s counted, health not limited" rate_limited RATE_LIMIT=3 -- "$work/server"
+    start=(env PORT="$port" JWT_SECRET=testsecret RATE_LIMIT=1000000 "$work/server")
     export BFF_CHECKS=go
     ;;
   *) echo "unsupported language: $lang" >&2; exit 2 ;;

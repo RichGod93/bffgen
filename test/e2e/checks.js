@@ -11,7 +11,8 @@ const signWith = (alg, hash, claims = {}) => {
 const sign = claims => signWith('HS256', 'sha256', claims);
 // Node projects also serve the demo login (NODE_ENV=test) and answer 401s with a code
 const node = process.env.BFF_CHECKS === 'node';
-// Go projects have routing and fault tolerance only: no request ids, auth, RBAC or aggregates yet
+// Go projects: routing, fault tolerance, request ids, auth and RBAC (401 codes as Node.js); no
+// demo login and no aggregates yet
 const go = process.env.BFF_CHECKS === 'go';
 const token = sign({ role: 'user' });
 const auth = { authorization: `Bearer ${token}` };
@@ -36,7 +37,7 @@ const show = r => JSON.stringify({ status: r.status, body: r.body });
   let r = await call('/api/users/42?limit=5&tag=a&tag=b', { headers: { 'x-request-id': 'trace-1' } });
   check('path param substituted, query forwarded verbatim', r.status === 200 && r.body.url === '/api/users/42?limit=5&tag=a&tag=b', show(r));
   check('authorization forwarded', r.body.auth === true, show(r));
-  if (!go) {
+  {
     check('x-request-id forwarded', r.body.requestId === 'trace-1', show(r));
     check('x-request-id returned to the caller', r.headers.get('x-request-id') === 'trace-1', r.headers.get('x-request-id'));
     r = await call('/api/users/42', { headers: { 'x-request-id': 'bad id <script>' } });
@@ -78,7 +79,7 @@ const show = r => JSON.stringify({ status: r.status, body: r.body });
   r = await call('/api/users/gzipped');
   check('gzip-compressed backend body decoded', r.status === 200 && r.body.compressed === true && r.headers.get('content-encoding') === null, show(r));
 
-  if (!go) {
+  {
     r = await call('/api/users/42', { headers: { authorization: '' } });
     check('missing token -> 401', r.status === 401, show(r));
     check('401 has a WWW-Authenticate: Bearer challenge (RFC 9110)', /^Bearer\b/.test(r.headers.get('www-authenticate') || ''), r.headers.get('www-authenticate'));
@@ -91,10 +92,10 @@ const show = r => JSON.stringify({ status: r.status, body: r.body });
     check('tampered token -> 401', r.status === 401, show(r));
     r = await call('/api/users/42', bearer(sign({ exp: Math.floor(Date.now() / 1000) - 60 })));
     check('expired token -> 401', r.status === 401, show(r));
-    if (node) check('expired token: code TOKEN_EXPIRED', r.body.code === 'TOKEN_EXPIRED', show(r));
+    if (node || go) check('expired token: code TOKEN_EXPIRED', r.body.code === 'TOKEN_EXPIRED', show(r));
     r = await call('/api/users/42', bearer(signWith('HS512', 'sha512')));
     check('token signed with another algorithm (HS512, same secret) -> 401', r.status === 401, show(r));
-    if (node) check('other algorithm: code INVALID_TOKEN', r.body.code === 'INVALID_TOKEN', show(r));
+    if (node || go) check('other algorithm: code INVALID_TOKEN', r.body.code === 'INVALID_TOKEN', show(r));
     r = await call('/api/users/42', bearer(signWith('none', null)));
     check('unsigned token (alg none) -> 401', r.status === 401, show(r));
     r = await call('/api/users/42', { headers: { authorization: `bearer ${token}` } });
@@ -102,9 +103,11 @@ const show = r => JSON.stringify({ status: r.status, body: r.body });
     r = await call('/api/users/42', { headers: { authorization: '', cookie: `access_token=${token}` } });
     check('token in the access_token cookie -> 200', r.status === 200, show(r));
 
-    if (node) {
+    if (node || go) {
       r = await call('/api/users/42', { headers: { authorization: '' } });
       check('missing token: code UNAUTHENTICATED', r.status === 401 && r.body.code === 'UNAUTHENTICATED', show(r));
+    }
+    if (node) {
       r = await call('/api/auth/login', { method: 'POST', headers: { authorization: '', 'content-type': 'application/json' },
         body: JSON.stringify({ email: 'dev@example.com', password: 'secret12' }) });
       check('demo login outside production -> token', r.status === 200 && typeof r.body.token === 'string', show(r));

@@ -25,6 +25,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OTLP/HTTP exporter. Active once `OTEL_EXPORTER_OTLP_ENDPOINT` is set; one client span per backend
   attempt with `bff.backend` and `bff.attempt`; buffered spans are sent on shutdown; health checks are
   not traced. Refused for Go.
+- Go (experimental): JWT auth, roles, rate limiting and request IDs. `bffgen generate` writes
+  `internal/bff`, a new runtime package (golang-jwt v5.4.0, which `init` pins in `go.mod`), and the
+  routes in `main.go` use it:
+  - `requiresAuth` needs an HS256 token signed with `JWT_SECRET` (Bearer header or `access_token`
+    cookie), answered as in the Node.js targets: 401 `UNAUTHENTICATED` / `TOKEN_EXPIRED` /
+    `INVALID_TOKEN` with `WWW-Authenticate`. `roles` (which imply `requiresAuth`) answer 403
+    `INSUFFICIENT_ROLE` without one of them; `JWT_ROLES_CLAIM` names another claim.
+  - With `ENVIRONMENT=production` the server refuses to start with a missing, placeholder or short
+    (under 32 characters) `JWT_SECRET`; elsewhere an unset secret is random per process, with a warning.
+  - Every route except `/health` is rate limited per client IP: `RATE_LIMIT` requests (default 100)
+    per `RATE_LIMIT_WINDOW` ms (default 15 minutes), `RateLimit-*` headers, 429 `RATE_LIMITED` with
+    `Retry-After`; `RATE_LIMIT=0` turns it off.
+  - `X-Request-ID` is kept when well formed, otherwise generated, returned and forwarded to backends,
+    with `traceparent` and `tracestate` (`internal/upstream` runtime 2).
+  - CORS uses the origins `init` asks for, stored as `settings.corsOrigins` in `bff.config.yaml`
+    (`CORS_ORIGINS` overrides them; without the key, any origin as before). Credentials are allowed
+    unless the origin `*` is.
+  The Go e2e suite now runs the auth, RBAC and request-ID checks of `checks.js`, the production
+  secret checks and the rate-limit check. Design: `docs/design/GO_AUTH_G2.md`.
 - Checked end to end in CI: `test/e2e/metrics-checks.js` scrapes every generated Node.js and FastAPI
   project after the HTTP and fault-tolerance checks; `test/e2e/tracing.js` runs projects created with
   `--tracing` against an OTLP receiver (new CI jobs for Express, Fastify, Apollo and FastAPI).
@@ -38,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to turn metrics on in an existing project (install the client library, two lines in `src/index.js`
   or `main.py`); it stops before writing anything if a file of the user's is at that path.
 - New projects' `bffgen.config.json` no longer has `features.monitoring`, which nothing read.
+- Go: `generate` and `convert` no longer warn that `requiresAuth` and `roles` are not enforced, since they
+  are. Role names are checked as in `bffgen.config.json` (no empty names, spaces or commas).
 
 ### Fixed
 - Fastify: rate limiting did not count requests that the routes' `authenticate` hook rejected (401),

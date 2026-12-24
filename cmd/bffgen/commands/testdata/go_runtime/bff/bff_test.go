@@ -297,13 +297,13 @@ func TestRateLimit(t *testing.T) {
 
 func TestRateLimitKeys(t *testing.T) {
 	for remote, want := range map[string]string{
-		"192.0.2.1:80":                 "192.0.2.1",
-		"[::ffff:192.0.2.1]:80":        "192.0.2.1",
-		"[2001:db8:aa:bb01::1]:80":     "2001:db8:aa:bb00::/56",
-		"[2001:db8:aa:bbff::9]:80":     "2001:db8:aa:bb00::/56",
-		"[fe80::1%eth0]:80":            "fe80::/56",
-		"not-an-address":               "not-an-address",
-		"[2001:db8:aa:cc00::1]:65535":  "2001:db8:aa:cc00::/56",
+		"192.0.2.1:80":                "192.0.2.1",
+		"[::ffff:192.0.2.1]:80":       "192.0.2.1",
+		"[2001:db8:aa:bb01::1]:80":    "2001:db8:aa:bb00::/56",
+		"[2001:db8:aa:bbff::9]:80":    "2001:db8:aa:bb00::/56",
+		"[fe80::1%eth0]:80":           "fe80::/56",
+		"not-an-address":              "not-an-address",
+		"[2001:db8:aa:cc00::1]:65535": "2001:db8:aa:cc00::/56",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.RemoteAddr = remote

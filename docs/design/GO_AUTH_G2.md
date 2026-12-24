@@ -1,6 +1,6 @@
 # Design: Go auth, roles and rate limiting (Go parity step G2), v3.16
 
-Status: accepted 2026-12-24, decisions 1–6 as recommended. Steps 1 (Go runtime) and 2 (rate limiting in Fastify and FastAPI) implemented.
+Status: accepted 2026-12-24, decisions 1–6 as recommended. Delivered (steps 1-3).
 
 ## Goal
 
@@ -236,6 +236,19 @@ r.Group(func(r chi.Router) {
   three answers that are not 429 (401 without a token; Apollo answers 200 with an `UNAUTHENTICATED`
   error), then 429 with `Retry-After`, and `/health` 200. The main servers get a very high limit,
   as the evaluation harness does (`RATE_LIMIT=1000000000`).
+
+## Implementation notes (step 3)
+
+- CORS origins are stored in `bff.config.yaml` as `settings.corsOrigins` (written by `init` from its
+  prompt), so `generate` keeps them; `main.go` parses `CORS_ORIGINS` itself, so the server built by `init`
+  (no routes, no runtime yet) has it too. Without the key, `main.go` allows any origin without
+  credentials, as before, so regenerating an older project changes nothing for its clients. Origins must
+  be `*` or start with `http://` / `https://`.
+- The routes, the backends and `r.Use(limit)` are in one `r.Group`; `/health` is registered before it.
+  `bff.NewAuth()` and `log.Fatal` are written only when an endpoint has `requiresAuth` or `roles`.
+- Role names are validated as for `bffgen.config.json` (`endpointRoles`), duplicates dropped.
+- The e2e Go server runs with `JWT_SECRET=testsecret` and `RATE_LIMIT=1000000`; `checks.js` now runs the
+  request-ID, auth and RBAC blocks for Go, with the 401 codes (as Node.js); the demo login stays Node-only.
 
 ## Decisions for review
 

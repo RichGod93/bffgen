@@ -78,8 +78,8 @@ require (
 // createGoMainFile writes main.go: the same Chi server that bffgen generate writes (no routes yet),
 // between bffgen markers so generate can update it. Echo and Fiber are not generated yet; those
 // projects get the Chi server too.
-func createGoMainFile(projectName, framework, corsConfig string) error {
-	server, err := generateServerContent(&types.BFFConfig{}, projectName)
+func createGoMainFile(projectName, framework string, corsOrigins []string) error {
+	server, err := generateServerContent(&types.BFFConfig{Settings: types.Settings{CORSOrigins: corsOrigins}}, projectName)
 	if err != nil {
 		return err
 	}

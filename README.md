@@ -41,8 +41,8 @@ curl localhost:8080/health
   ([details](https://github.com/RichGod93/bffgen/blob/master/docs/OBSERVABILITY.md)).
 <!-- readme:end:features -->
 
-Go support is experimental (a Chi proxy server with timeouts, retries and circuit breakers; no auth yet;
-see [Go (experimental)](#go-experimental)).
+Go support is experimental (a Chi proxy server with JWT auth and roles, rate limiting, timeouts, retries
+and circuit breakers; no aggregation yet; see [Go (experimental)](#go-experimental)).
 
 ---
 
@@ -130,7 +130,7 @@ cd my-go-bff && go mod tidy && go run .
 
 ### 🌐 **Multi-Runtime Support**
 
-- **Go (experimental)** - Chi proxy server with CORS, a health check, timeouts, retries, circuit breakers and RFC 9110 errors; no auth, rate limiting or aggregation yet. Echo and Fiber are accepted but generate the Chi server
+- **Go (experimental)** - Chi proxy server with CORS, a health check, JWT auth and roles, rate limiting, request IDs, timeouts, retries, circuit breakers and RFC 9110 errors; no aggregation yet. Echo and Fiber are accepted but generate the Chi server
 - **Node.js Express** - Popular, flexible web framework
 - **Node.js Fastify** - Fast, schema-based framework
 - **Node.js GraphQL (Apollo Server 6 on Express 5)** - endpoints and aggregates as GraphQL fields, with the same auth and resilience ([details](docs/GRAPHQL_SUPPORT.md))
@@ -485,12 +485,24 @@ bffgen config reset
 `bffgen init --lang go` writes `main.go`, a [Chi](https://github.com/go-chi/chi) server with CORS, request
 logging, panic recovery and `GET /health`. `bffgen add-route` / `add-template` add endpoints to
 `bff.config.yaml`, and `bffgen generate` rewrites the server between its `// bffgen:begin` / `// bffgen:end`
-markers with one proxy route per endpoint, and writes `internal/upstream`, the bffgen runtime the routes
-use (standard library only). It behaves like the Node.js upstream runtime:
+markers with one proxy route per endpoint. It also writes the bffgen runtime the routes use:
+`internal/upstream` (standard library only) and `internal/bff` (JWT auth with
+[golang-jwt](https://github.com/golang-jwt/jwt), rate limiting, request IDs). It behaves like the Node.js
+runtime:
 
 - path parameters (`:id` or `{id}`) and the query string are forwarded; only `Accept`, `Accept-Language`,
-  `Authorization`, `If-Modified-Since`, `If-None-Match` (and `Content-Type` with a body) go to the backend,
-  and only `Cache-Control`, `Content-Type`, `ETag`, `Last-Modified`, `Location` come back
+  `Authorization`, `If-Modified-Since`, `If-None-Match`, `X-Request-ID`, `traceparent`, `tracestate` (and
+  `Content-Type` with a body) go to the backend, and only `Cache-Control`, `Content-Type`, `ETag`,
+  `Last-Modified`, `Location` come back
+- `requiresAuth: true` needs an HS256 token signed with `JWT_SECRET` (Bearer header or `access_token`
+  cookie): 401 `UNAUTHENTICATED`, `TOKEN_EXPIRED` or `INVALID_TOKEN` with `WWW-Authenticate`; `roles`
+  need one of the roles (claim `roles`, else `role`; `JWT_ROLES_CLAIM` picks another): 403
+  `INSUFFICIENT_ROLE`. With `ENVIRONMENT=production` the server refuses to start without a random
+  `JWT_SECRET` of at least 32 characters
+- every route except `/health` is rate limited per client IP: `RATE_LIMIT` requests (default 100) per
+  `RATE_LIMIT_WINDOW` ms (default 15 minutes), `RateLimit-*` headers, 429 with `Retry-After`;
+  `RATE_LIMIT=0` turns it off
+- `X-Request-ID` is kept when well formed, otherwise generated, returned and forwarded
 - one client per backend with a per-attempt timeout, retries for GET/HEAD/OPTIONS and a circuit breaker
 - backend answers below 500 are passed through; failures are JSON errors: 504 `UPSTREAM_TIMEOUT`,
   503 `UPSTREAM_UNAVAILABLE`, 503 `CIRCUIT_OPEN` (with `Retry-After`), 502 `UPSTREAM_ERROR` (backend body hidden)
@@ -504,29 +516,33 @@ services:
     circuitBreaker: { enabled: true, failureThreshold: 3, resetTimeout: 5s }   # default 5 / 30s
     endpoints:
       - { name: getUser, path: /users/:id, method: GET, exposeAs: /api/users/:id }
+      - { name: deleteUser, path: /users/:id, method: DELETE, exposeAs: /api/users/:id, roles: [admin] }
 settings:
   port: 8080
   timeout: 10s
+  corsOrigins: ["http://localhost:3000"]   # written by init; CORS_ORIGINS overrides; unset: any origin
 ```
 
-Environment variables override the config when the server starts: `PORT`, and per backend `<NAME>_URL`,
+Environment variables override the config when the server starts: `PORT`, `CORS_ORIGINS`, `JWT_SECRET`,
+`ENVIRONMENT`, `JWT_ROLES_CLAIM`, `RATE_LIMIT`, `RATE_LIMIT_WINDOW`, and per backend `<NAME>_URL`,
 `<NAME>_TIMEOUT` (ms), `<NAME>_RETRIES`, `<NAME>_CIRCUIT_FAILURE_THRESHOLD`, `<NAME>_CIRCUIT_RESET_TIMEOUT` (ms),
 where `<NAME>` is the backend name in upper case (`user-service` → `USER_SERVICE`). A newer bffgen
-replaces `internal/upstream` on `generate` and keeps the previous copy as `.bak`.
+replaces `internal/upstream` and `internal/bff` on `generate` and keeps the previous copies as `.bak`.
+Go servers read the environment only (no `.env` file).
 
-Not implemented for Go yet: JWT auth, RBAC (`requiresAuth` and `roles` are accepted but not enforced;
-`generate` lists the unprotected endpoints), rate limiting, request IDs, aggregation and generated tests
-(the Node.js and Python targets have them). `--framework echo` and `--framework fiber` are
+Not implemented for Go yet: aggregation, metrics and tracing, and generated tests (the Node.js and Python
+targets have them). `--framework echo` and `--framework fiber` are
 accepted but generate the same Chi server. Projects created before 3.14.1 had a placeholder `main.go`
 that `generate` broke; `bffgen generate` replaces it (keeping `main.go.bak`).
 
 ---
 
-## 🔐 JWT Authentication (Node.js, Python)
+## 🔐 JWT Authentication (Node.js, Python, Go)
 
 Generated Node.js and Python projects verify HS256 bearer tokens signed with `JWT_SECRET` (in `.env`).
 Set it to a random value of at least 32 characters, e.g. `openssl rand -base64 48`; in production
-(`NODE_ENV=production`) a Node.js server refuses to start with a missing or placeholder secret.
+(`NODE_ENV=production`; FastAPI and Go: `ENVIRONMENT=production`) the server refuses to start with a missing,
+placeholder or short secret. Go servers read `JWT_SECRET` from the environment.
 Endpoints with `"requiresAuth": true` answer 401 without a valid token, and 403 when `"roles"` are set and the
 token has none of them.
 
@@ -544,6 +560,7 @@ curl -H "Authorization: Bearer <your-jwt-token>" http://localhost:8080/api/prote
 my-go-bff/
 ├── main.go                 # Chi server and proxy routes (between bffgen markers)
 ├── internal/upstream/      # bffgen runtime: timeouts, retries, circuit breaker (written by generate)
+├── internal/bff/           # bffgen runtime: JWT auth and roles, rate limiting, request IDs
 ├── bff.config.yaml         # Service configuration
 ├── go.mod                  # Dependencies
 └── README.md               # Project docs

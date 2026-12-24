@@ -303,6 +303,7 @@ func initializeFromTemplate(projectName, templateName string) error {
 
 	// Create dependency files
 	opts := ProjectOptions{
+		CORSOrigins:      corsOrigins,
 		MiddlewareFlag:   "all",
 		ControllerType:   "both",
 		SkipTests:        false,

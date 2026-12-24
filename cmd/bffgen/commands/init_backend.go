@@ -22,6 +22,8 @@ type ProjectOptions struct {
 	SkipTests        bool
 	SkipDocs         bool
 	LanguageExplicit bool // True if language was explicitly set via flag
+	// CORSOrigins are the origins the user allowed (Go: settings.corsOrigins and main.go's default)
+	CORSOrigins []string
 	// Infrastructure options
 	IncludeCI      bool
 	IncludeDocker  bool
@@ -121,6 +123,7 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 	}
 
 	corsConfig := generateCORSConfigWithLang(corsOriginsList, framework, langType)
+	opts.CORSOrigins = corsOriginsList
 
 	if langType == scaffolding.LanguageGo {
 		if err := copyAuthPackage(projectName); err != nil {
@@ -190,7 +193,7 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 
 		// Node.js projects are configured by bffgen.config.json (written with the main file)
 		if !isNodeLanguage(langType) {
-			if err := createBFFConfig(projectName, backendServices); err != nil {
+			if err := createBFFConfig(projectName, backendServices, corsOriginsList); err != nil {
 				return langType, framework, nil, fmt.Errorf("failed to create bff.config.yaml: %w", err)
 			}
 		}
@@ -268,8 +271,8 @@ func copyTemplateFiles(projectName string) error {
 	return nil
 }
 
-func createBFFConfig(projectName string, backendServices []types.BackendService) error {
-	configContent := generateEnhancedBFFConfig(backendServices, projectName)
+func createBFFConfig(projectName string, backendServices []types.BackendService, corsOrigins []string) error {
+	configContent := generateEnhancedBFFConfig(backendServices, projectName, corsOrigins)
 	return os.WriteFile(filepath.Join(projectName, "bff.config.yaml"), []byte(configContent), utils.ProjectFilePerm)
 }
 
@@ -533,7 +536,7 @@ func getDefaultEndpoints(serviceName string) []string {
 	}
 }
 
-func generateEnhancedBFFConfig(backendServices []types.BackendService, projectName string) string {
+func generateEnhancedBFFConfig(backendServices []types.BackendService, projectName string, corsOrigins []string) string {
 	var configContent strings.Builder
 
 	configContent.WriteString("# BFF Configuration\n")
@@ -562,6 +565,13 @@ func generateEnhancedBFFConfig(backendServices []types.BackendService, projectNa
 	configContent.WriteString("\nsettings:\n")
 	configContent.WriteString("  port: 8080\n")
 	configContent.WriteString("  timeout: 30s\n")
+	if len(corsOrigins) > 0 {
+		// allowed by CORS; CORS_ORIGINS overrides them when the server starts
+		configContent.WriteString("  corsOrigins:\n")
+		for _, origin := range corsOrigins {
+			configContent.WriteString(fmt.Sprintf("    - %q\n", origin))
+		}
+	}
 
 	return configContent.String()
 }
