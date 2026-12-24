@@ -42,7 +42,7 @@ func createRuffConfig(projectName string) error {
 
 // createRequirementsTxt creates requirements.txt for pip
 func createRequirementsTxt(projectName string, opts ProjectOptions) error {
-	content, err := renderRequirementsTxt()
+	content, err := renderRequirementsTxt(opts.Tracing)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func createRequirementsTxt(projectName string, opts ProjectOptions) error {
 }
 
 // renderRequirementsTxt renders requirements.txt with versions from the dependency manifest
-func renderRequirementsTxt() ([]byte, error) {
+func renderRequirementsTxt(tracing bool) ([]byte, error) {
 	tmplContent, err := templates.TemplateFS.ReadFile("python/common/requirements.txt.tmpl")
 	if err != nil {
 		return nil, fmt.Errorf("failed to read requirements template: %w", err)
@@ -69,7 +69,7 @@ func renderRequirementsTxt() ([]byte, error) {
 	}
 
 	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, nil); err != nil {
+	if err := tmpl.Execute(&buf, map[string]interface{}{"Tracing": tracing}); err != nil {
 		return nil, fmt.Errorf("failed to render requirements template: %w", err)
 	}
 	return buf.Bytes(), nil
@@ -94,6 +94,7 @@ func createPyprojectToml(projectName string, opts ProjectOptions) error {
 
 	data := map[string]interface{}{
 		"ProjectName": projectName,
+		"Tracing":     opts.Tracing,
 	}
 
 	var buf bytes.Buffer
@@ -120,6 +121,7 @@ func createFastAPIMainFile(projectName string, opts ProjectOptions) error {
 	data := map[string]interface{}{
 		"ProjectName": filepath.Base(projectName),
 		"Async":       opts.AsyncEndpoints,
+		"Tracing":     opts.Tracing,
 	}
 
 	var buf bytes.Buffer
@@ -130,6 +132,11 @@ func createFastAPIMainFile(projectName string, opts ProjectOptions) error {
 	filePath := filepath.Join(projectName, "main.py")
 	if err := os.WriteFile(filePath, buf.Bytes(), utils.ProjectFilePerm); err != nil {
 		return err
+	}
+	if opts.Tracing {
+		if err := writePythonTracingFile(projectName); err != nil {
+			return err
+		}
 	}
 
 	// main.py imports the router registry, which bffgen generate fills in
@@ -535,4 +542,13 @@ func createPythonREADME(projectName string, opts ProjectOptions) error {
 
 	filePath := filepath.Join(projectName, "README.md")
 	return os.WriteFile(filePath, []byte(readme), utils.ProjectFilePerm)
+}
+
+// writePythonTracingFile writes tracing.py for projects created with --tracing
+func writePythonTracingFile(projectName string) error {
+	content, err := renderPythonTemplate("python/fastapi/tracing.py.tmpl", map[string]interface{}{"ProjectName": filepath.Base(projectName)})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(projectName, "tracing.py"), []byte(content), utils.ProjectFilePerm)
 }

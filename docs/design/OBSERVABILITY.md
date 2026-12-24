@@ -1,6 +1,6 @@
 # Design: metrics and tracing for generated BFFs, v3.16
 
-Status: accepted 2026-12-24, decisions 1–6 as recommended below. Steps 1 (Node metrics) and 2 (Python metrics) are implemented.
+Status: accepted 2026-12-24, decisions 1–6 as recommended below. Steps 1 (Node metrics), 2 (Python metrics) and 3 (tracing) are implemented.
 
 ## Goal
 
@@ -64,23 +64,43 @@ Python process metrics (`process_*`) exist on Linux only (prometheus_client read
 
 ### Tracing
 
-- Node: `src/tracing.js`, loaded before the app (`node --require ./src/tracing.js src/index.js` in
-  the `start` and `dev` scripts, because instrumentation must patch `http` before it is required).
-  It starts the OpenTelemetry Node SDK (`@opentelemetry/sdk-node` 0.303) with the `http` and
-  `express` instrumentations (Fastify: `@fastify/otel`, which replaces the deprecated
-  `@opentelemetry/instrumentation-fastify`) and an OTLP exporter. Node 22.20+, which generated
-  projects already require.
-- Python: `tracing.py`, called from `main.py`: the OpenTelemetry SDK with the FastAPI and httpx
-  instrumentations and an OTLP exporter.
-- Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set; all
-  standard `OTEL_*` variables work (`OTEL_SERVICE_NAME` defaults to the project name,
-  `OTEL_TRACES_SAMPLER`, `OTEL_EXPORTER_OTLP_PROTOCOL`, …).
-- One server span per request, one client span per backend attempt (from the `http`/httpx
-  instrumentation, since the runtime's HTTP client uses them), with W3C `traceparent` injected
-  into each backend call. The runtime adds `bff.backend` and the attempt number to the client span,
-  and the outcome code when it fails.
-- `traceparent` and `tracestate` join the forwarded request headers in every case, so a trace
-  started at a gateway reaches the backends even when the BFF itself does not trace.
+As built in step 3 (2026-12-24); where this differs from the draft, the reason is given.
+
+- `bffgen init --tracing` (Node.js and FastAPI; refused for Go). A flag only, like `--include-docker`:
+  the interactive prompts and the TUI do not ask, which keeps them as they are.
+- Node: `src/tracing.js`, a file of the user's (no runtime marker; `generate` never touches it).
+  `src/index.js` requires it on its first line, before `http` and the framework are loaded. The
+  draft had `node --require ./src/tracing.js` in the scripts; requiring it first does the same for
+  this CommonJS app and also works for `node src/index.js`, Docker `CMD` and process managers.
+  It starts the Node SDK (`@opentelemetry/sdk-node` 0.303.0) with the `http` instrumentation and
+  `@opentelemetry/instrumentation-express` 0.75.0 (Express 4 and 5; Apollo projects too) or
+  `@fastify/otel` 1.0.3 (`registerOnInitialization`, so `src/index.js` needs no plugin), and the
+  OTLP/HTTP JSON exporter. `@opentelemetry/api` 1.10.0 is pinned too (the SDK's peer).
+- Python: `tracing.py` (the user's), `setup_tracing(app)` right after the app is created and
+  `shutdown_tracing()` in the lifespan: SDK 1.46.2 with the FastAPI and httpx instrumentations
+  0.67b2 and the OTLP/HTTP protobuf exporter. The SDK and the instrumentations pin the same
+  semantic-conventions release, so they are pinned as one release train (`<1.47`, `<0.68`).
+- Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set, and
+  with `OTEL_SDK_DISABLED=true`. The SDKs read the other standard variables (`OTEL_SERVICE_NAME`,
+  which defaults to the project name, `OTEL_TRACES_SAMPLER`, `OTEL_EXPORTER_OTLP_HEADERS`,
+  `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_BSP_*`). `OTEL_EXPORTER_OTLP_PROTOCOL` is not: each project
+  ships one exporter (OTLP/HTTP, port 4318).
+- One server span per request (`/health`, `/ready`, `/live` are not traced) and one client span per
+  backend attempt, from the `http`/httpx instrumentation that the runtime's HTTP client goes
+  through, with W3C `traceparent` injected into each backend call. The runtime puts the backend
+  name and attempt number in the active context (Node: an `@opentelemetry/api` context key, skipped
+  when the package is absent; Python: a `ContextVar` in `services/http_client.py`), and the
+  instrumentation hook in the tracing file copies them to `bff.backend` and `bff.attempt`. The draft
+  also put the outcome code on the span; the instrumentation ends the span before the runtime
+  knows it, so failed attempts are left to the instrumentation's own error status and exception
+  event, and the outcome codes are in the metrics.
+- Spans still buffered at shutdown are sent before the process exits (SIGTERM handlers call
+  `shutdownTracing()` / the lifespan calls `shutdown_tracing()`).
+- `traceparent` and `tracestate` join the forwarded request headers in every project, so a trace
+  started at a gateway reaches the backends even when the BFF itself does not trace; with tracing
+  on, the instrumentation replaces `traceparent` so the BFF's client span is the parent.
+- Projects created without `--tracing` (and before 3.16) can add it by hand: the docs (step 4) list
+  the packages, the tracing file and the lines for `src/index.js` / `main.py`.
 
 ### Apollo
 
@@ -101,9 +121,11 @@ per-GraphQL-operation metrics, a Grafana dashboard (maybe as a docs example late
 - e2e (`test/e2e/checks.js`, all Node and Python targets): after the existing checks, scrape the
   metrics port and check route templates (no raw `/api/users/42`), status codes, backend outcomes,
   breaker state `open` for the unreachable backend, `partial` for the degraded aggregate.
-  A tracing run: start the BFF with `OTEL_EXPORTER_OTLP_ENDPOINT` pointing at a small OTLP/HTTP
-  receiver in `mock.js`; send a request with a `traceparent`; check the backend got the same trace id
-  with a new parent span id, and the receiver got spans for it.
+  A tracing run (`test/e2e/tracing.js`, with its own OTLP/HTTP receiver): start the BFF with
+  `OTEL_EXPORTER_OTLP_ENDPOINT` pointing at the receiver; send a request with a `traceparent`; check
+  the backend got the same trace id with a new parent span id, and the receiver got spans for it
+  (with `bff.backend`); a request without `traceparent` starts a trace; health checks are not
+  traced; buffered spans are sent on SIGTERM; with tracing off, the headers pass unchanged.
 - Generated projects still pass lint, their own tests and `npm audit` / `pip-audit` with the new
   dependencies.
 

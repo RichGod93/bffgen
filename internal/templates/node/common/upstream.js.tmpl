@@ -45,12 +45,16 @@ const { UpstreamError } = HttpClient;
 const { CircuitOpenError } = CircuitBreaker;
 
 // Request headers passed on to backends. Hop-by-hop and host headers are never forwarded.
+// traceparent and tracestate (W3C Trace Context) let a trace started before the BFF reach the
+// backends; with tracing on (src/tracing.js) the BFF's own span becomes the parent instead.
 const FORWARDED_REQUEST_HEADERS = [
   'accept',
   'accept-language',
   'authorization',
   'if-modified-since',
-  'if-none-match'
+  'if-none-match',
+  'traceparent',
+  'tracestate'
 ];
 
 // Backend response headers passed back to clients. content-length and content-encoding are

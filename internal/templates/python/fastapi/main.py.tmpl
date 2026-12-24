@@ -22,6 +22,9 @@ from routers import include_routers
 from utils import metrics
 from utils.logger import setup_logger
 from utils.upstream import close_upstreams
+{{- if .Tracing}}
+from tracing import setup_tracing, shutdown_tracing
+{{- end}}
 
 logger = setup_logger(__name__, settings.LOG_LEVEL)
 
@@ -37,6 +40,10 @@ async def lifespan(app: FastAPI):
     metrics.stop_server(metrics_server)
     # Close connections to backend services
     await close_upstreams()
+{{- if .Tracing}}
+    # Send the spans still buffered
+    shutdown_tracing()
+{{- end}}
 
 
 # Initialize FastAPI app
@@ -48,6 +55,11 @@ app = FastAPI(
     redoc_url="/redoc" if settings.ENVIRONMENT == "development" else None,
     lifespan=lifespan,
 )
+{{- if .Tracing}}
+
+# OpenTelemetry tracing, active when OTEL_EXPORTER_OTLP_ENDPOINT is set (tracing.py)
+setup_tracing(app)
+{{- end}}
 
 # Add rate limiter to app state
 app.state.limiter = limiter

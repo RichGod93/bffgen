@@ -13,6 +13,12 @@ import (
 // initNodeProject creates a Node.js project "app" in a temporary directory and returns its path
 func initNodeProject(t *testing.T, lang scaffolding.LanguageType, framework string) string {
 	t.Helper()
+	return initProjectWith(t, lang, framework, ProjectOptions{})
+}
+
+// initProjectWith is initNodeProject with extra options (e.g. Tracing)
+func initProjectWith(t *testing.T, lang scaffolding.LanguageType, framework string, extra ProjectOptions) string {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Chdir(dir)
@@ -27,8 +33,9 @@ func initNodeProject(t *testing.T, lang scaffolding.LanguageType, framework stri
 	os.Stdin = r
 	t.Cleanup(func() { os.Stdin = stdin })
 
-	if _, _, _, err := initializeProjectWithOptions("app", lang, framework,
-		ProjectOptions{LanguageExplicit: true, SkipInstall: true, MiddlewareFlag: "none"}); err != nil {
+	opts := extra
+	opts.LanguageExplicit, opts.SkipInstall, opts.MiddlewareFlag = true, true, "none"
+	if _, _, _, err := initializeProjectWithOptions("app", lang, framework, opts); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	return filepath.Join(dir, "app")

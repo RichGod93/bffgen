@@ -32,6 +32,13 @@ nodejs-express:
   winston: "3.19.0"
   # Prometheus metrics (src/utils/metrics.js)
   prom-client: "15.1.3"
+  # OpenTelemetry tracing (init --tracing, src/tracing.js). The SDK packages share a version
+  # (0.303.x) and need @opentelemetry/api 1.10.x; raise them together.
+  "@opentelemetry/api": "1.10.0"
+  "@opentelemetry/sdk-node": "0.303.0"
+  "@opentelemetry/exporter-trace-otlp-http": "0.303.0"
+  "@opentelemetry/instrumentation-http": "0.303.0"
+  "@opentelemetry/instrumentation-express": "0.75.0"
   
   # API Documentation
   swagger-ui-express: "5.0.1"
@@ -75,6 +82,12 @@ nodejs-fastify:
   dotenv: "18.0.10"
   # Prometheus metrics (src/utils/metrics.js)
   prom-client: "15.1.3"
+  # OpenTelemetry tracing (init --tracing, src/tracing.js); see nodejs-express
+  "@opentelemetry/api": "1.10.0"
+  "@opentelemetry/sdk-node": "0.303.0"
+  "@opentelemetry/exporter-trace-otlp-http": "0.303.0"
+  "@opentelemetry/instrumentation-http": "0.303.0"
+  "@fastify/otel": "1.0.3"
   
   # Optional Dependencies
   redis: "6.4.0"
@@ -127,6 +140,13 @@ python-fastapi:
 
   # Prometheus metrics (utils/metrics.py)
   prometheus-client: ">=0.27.0,<1.0.0"
+
+  # OpenTelemetry tracing (init --tracing, tracing.py). One release train: the SDK and the
+  # instrumentations pin the same opentelemetry-semantic-conventions, so raise them together.
+  opentelemetry-sdk: ">=1.46.2,<1.47.0"
+  opentelemetry-exporter-otlp-proto-http: ">=1.46.2,<1.47.0"
+  opentelemetry-instrumentation-fastapi: ">=0.67b2,<0.68"
+  opentelemetry-instrumentation-httpx: ">=0.67b2,<0.68"
   
   # Dev Dependencies
   pytest: ">=9.2.0,<10.0.0"

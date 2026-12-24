@@ -13,7 +13,8 @@
  * - Requests go through Node's http/https modules with one keep-alive connection pool per
  *   protocol, shared by all backends. Redirects are returned to the caller, not followed.
  *   Compressed bodies (gzip, deflate, br) are decoded.
- * - Each attempt is recorded in http_client_request_duration_seconds (src/utils/metrics.js).
+ * - Each attempt is recorded in http_client_request_duration_seconds (src/utils/metrics.js) and,
+ *   in projects with tracing (src/tracing.js), gets a client span with bff.backend and bff.attempt.
  */
 
 const http = require('http');
@@ -21,6 +22,25 @@ const https = require('https');
 const zlib = require('zlib');
 const logger = require('../utils/logger');
 const metrics = require('../utils/metrics');
+
+// Tracing support: the attempt is put in the active OpenTelemetry context, where the HTTP
+// instrumentation set up by src/tracing.js reads it. Without @opentelemetry/api this is skipped.
+let otel = null;
+try {
+  otel = require('@opentelemetry/api');
+} catch (error) {
+  if (error.code !== 'MODULE_NOT_FOUND') {
+    throw error;
+  }
+}
+const ATTEMPT = otel && otel.createContextKey('bffgen.upstream.attempt');
+
+function withAttempt(backend, attempt, fn) {
+  if (!otel) {
+    return fn();
+  }
+  return otel.context.with(otel.context.active().setValue(ATTEMPT, { backend, attempt }), fn);
+}
 
 const AGENTS = {
   'http:': new http.Agent({ keepAlive: true }),
@@ -172,7 +192,7 @@ class HttpClient {
       const start = process.hrtime.bigint();
       try {
         // The timeout covers the response body as well as the headers
-        const result = await exchange(url, { method, headers, body, timeout: this.timeout });
+        const result = await withAttempt(this.name, attempt, () => exchange(url, { method, headers, body, timeout: this.timeout }));
         if (result.status < 500) {
           metrics.recordAttempt(this.name, method, result.status, '', start);
           return result;

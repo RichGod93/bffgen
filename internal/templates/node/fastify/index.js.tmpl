@@ -1,4 +1,8 @@
 // Generated Fastify BFF server for {{.ProjectName}}
+{{- if .Tracing}}
+// OpenTelemetry tracing must start before http and fastify are loaded (src/tracing.js)
+const { shutdownTracing } = require('./tracing');
+{{- end}}
 require('dotenv').config({ quiet: true });
 const { randomUUID } = require('crypto');
 const Fastify = require('fastify');
@@ -242,6 +246,9 @@ async function start() {
   const closeGracefully = async (signal) => {
     fastify.log.info(`Received signal ${signal}, closing gracefully`);
     await fastify.close();
+{{- if .Tracing}}
+    await shutdownTracing();
+{{- end}}
     process.exit(0);
   };
 

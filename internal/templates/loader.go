@@ -40,6 +40,8 @@ type TemplateData struct {
 
 	// GraphQL: an Express project that serves Apollo Server at /graphql (nodejs-apollo)
 	GraphQL bool
+	// Tracing: OpenTelemetry tracing in src/tracing.js (init --tracing)
+	Tracing bool
 }
 
 // BackendServiceData represents a backend service for templates
@@ -136,7 +138,7 @@ func (tl *TemplateLoader) LoadTemplate(framework, filename string) (string, erro
 		"aggregator.js.tmpl", "cache-manager.js.tmpl", "circuit-breaker.js.tmpl",
 		"response-transformer.js.tmpl", "request-batcher.js.tmpl", "field-selector.js.tmpl",
 		// Runtime used by generated routes
-		"upstream.js.tmpl", "metrics.js.tmpl", "authorize.js.tmpl", "auth.js.tmpl", "graphql-runtime.js.tmpl",
+		"upstream.js.tmpl", "metrics.js.tmpl", "tracing.js.tmpl", "authorize.js.tmpl", "auth.js.tmpl", "graphql-runtime.js.tmpl",
 		// GraphQL utilities
 		"graphql/rest-datasource.js.tmpl", "graphql/schema-stitching.js.tmpl",
 		// Docker and scripts

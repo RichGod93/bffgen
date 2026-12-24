@@ -1,4 +1,8 @@
 // Generated Express.js BFF server for {{.ProjectName}}{{if .GraphQL}} (GraphQL API at /graphql){{end}}
+{{- if .Tracing}}
+// OpenTelemetry tracing must start before http and express are loaded (src/tracing.js)
+const { shutdownTracing } = require('./tracing');
+{{- end}}
 require('dotenv').config({ quiet: true });
 const { randomUUID } = require('crypto');
 const { isIPv4 } = require('net');
@@ -235,8 +239,12 @@ if (require.main === module) {
     metricsServer?.close();
     server.close(() => {
       console.log('HTTP server closed');
-{{- if .GraphQL}}
+{{- if and .GraphQL .Tracing}}
+      Promise.allSettled([stopGraphQL(), shutdownTracing()]).finally(() => process.exit(0));
+{{- else if .GraphQL}}
       stopGraphQL().finally(() => process.exit(0));
+{{- else if .Tracing}}
+      shutdownTracing().finally(() => process.exit(0));
 {{- else}}
       process.exit(0);
 {{- end}}

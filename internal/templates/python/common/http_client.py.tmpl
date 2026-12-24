@@ -10,14 +10,16 @@ bffgen ships a newer version and keeps your previous copy as http_client.py.bak.
     UPSTREAM_TIMEOUT      the backend did not answer in time
     UPSTREAM_UNAVAILABLE  the backend could not be reached (connection refused, DNS, reset)
     UPSTREAM_ERROR        the backend answered with a 5xx status
-- Each attempt is recorded in http_client_request_duration_seconds (utils/metrics.py).
+- Each attempt is recorded in http_client_request_duration_seconds (utils/metrics.py) and, in
+  projects with tracing (tracing.py), gets a client span with bff.backend and bff.attempt.
 """
 
 import asyncio
 import json
 import logging
 import time
-from typing import Any, Dict, Mapping, Optional
+from contextvars import ContextVar
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 import httpx
 
@@ -26,6 +28,9 @@ from utils import metrics
 logger = logging.getLogger(__name__)
 
 RETRYABLE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+# (backend name, attempt number) of the request being sent; tracing.py reads it in its httpx hook
+current_attempt: ContextVar[Optional[Tuple[str, int]]] = ContextVar("bffgen_upstream_attempt", default=None)
 
 # HTTP status the BFF answers with for each failure; also used as status_code so FastAPI
 # exception handlers can respond correctly when the error is raised from your own code
@@ -111,6 +116,7 @@ class HttpClient:
 
         for attempt in range(1, attempts + 1):
             start = time.perf_counter()
+            token = current_attempt.set((self.name, attempt))
             try:
                 response = await asyncio.wait_for(
                     self.client.request(method, url, headers=headers, content=content),
@@ -131,6 +137,8 @@ class HttpClient:
                 )
             except httpx.TransportError:
                 error = UpstreamError("UPSTREAM_UNAVAILABLE", f"{self.name} is unreachable", self.name)
+            finally:
+                current_attempt.reset(token)
             metrics.record_attempt(self.name, method, error.upstream_status, error.code, start)
 
             if attempt >= attempts:

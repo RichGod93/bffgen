@@ -17,6 +17,14 @@ httpx{{GetVersion "httpx"}}
 
 # Prometheus metrics (utils/metrics.py)
 prometheus-client{{GetVersion "prometheus-client"}}
+{{- if .Tracing}}
+
+# OpenTelemetry tracing (tracing.py)
+opentelemetry-sdk{{GetVersion "opentelemetry-sdk"}}
+opentelemetry-exporter-otlp-proto-http{{GetVersion "opentelemetry-exporter-otlp-proto-http"}}
+opentelemetry-instrumentation-fastapi{{GetVersion "opentelemetry-instrumentation-fastapi"}}
+opentelemetry-instrumentation-httpx{{GetVersion "opentelemetry-instrumentation-httpx"}}
+{{- end}}
 
 # Caching
 redis{{GetVersion "redis"}}

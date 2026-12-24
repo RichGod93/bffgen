@@ -33,6 +33,16 @@ type ProjectOptions struct {
 	SkipInstall bool               // Node.js: do not install dependencies after init
 	// Python-specific options
 	AsyncEndpoints bool
+	// Tracing: OpenTelemetry tracing (Node.js and Python; init --tracing)
+	Tracing bool
+}
+
+// checkTracingSupported refuses --tracing for runtimes without a tracing setup
+func checkTracingSupported(langType scaffolding.LanguageType, opts ProjectOptions) error {
+	if opts.Tracing && !isNodeLanguage(langType) && langType != scaffolding.LanguagePythonFastAPI {
+		return fmt.Errorf("--tracing is available for Node.js (Express, Fastify, Apollo) and Python (FastAPI) projects, not %s", langType)
+	}
+	return nil
 }
 
 // initializeProject initializes a new BFF project
@@ -58,6 +68,9 @@ func initializeProjectWithOptions(projectName string, langType scaffolding.Langu
 		if err != nil {
 			return langType, framework, nil, fmt.Errorf("failed to select language: %w", err)
 		}
+	}
+	if err := checkTracingSupported(langType, opts); err != nil {
+		return langType, framework, nil, err
 	}
 
 	// The directory layout depends on the language, so create it after the language is known
