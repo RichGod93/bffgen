@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
-	"github.com/RichGod93/bffgen/v3/internal/types"
 )
 
 // Integration tests that test actual file operations
@@ -90,55 +89,6 @@ func TestCreateProjectDirectories_Integration_NodeJS(t *testing.T) {
 		fullPath := filepath.Join(projectName, dir)
 		if _, err := os.Stat(fullPath); os.IsNotExist(err) {
 			t.Errorf("Expected directory %s to exist", dir)
-		}
-	}
-}
-
-func TestGenerateProxyHandlerFunction_OutputFormat(t *testing.T) {
-	result := generateProxyHandlerFunction()
-
-	// Verify it contains expected Go code patterns
-	expectedPatterns := []string{
-		"func createProxyHandler",
-		"http.HandlerFunc",
-		"httputil.NewSingleHostReverseProxy",
-		"proxy.ServeHTTP",
-		"url.Parse",
-	}
-
-	for _, pattern := range expectedPatterns {
-		if !strings.Contains(result, pattern) {
-			t.Errorf("Expected pattern %q not found in output", pattern)
-		}
-	}
-}
-
-func TestGenerateServerContent_OutputFormat(t *testing.T) {
-	config := &types.BFFConfig{
-		Services: map[string]types.Service{
-			"users": {
-				BaseURL: "http://localhost:4000/api",
-				Endpoints: []types.Endpoint{
-					{Path: "/users", Method: "GET", ExposeAs: "/api/users"},
-				},
-			},
-		},
-		Settings: types.Settings{Port: 8080},
-	}
-
-	result := generateServerContent(config)
-
-	// Verify server code patterns
-	expectedPatterns := []string{
-		"package main",
-		"func main",
-		"http.ListenAndServe",
-		":8080",
-	}
-
-	for _, pattern := range expectedPatterns {
-		if !strings.Contains(result, pattern) {
-			t.Errorf("Expected pattern %q not found in server content", pattern)
 		}
 	}
 }

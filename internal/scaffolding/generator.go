@@ -129,6 +129,10 @@ func (g *Generator) updateContentSafely(existingContent, newContent string) (str
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to replace section: %w", err)
 	}
+	// Files written before 3.15 ended at the end marker without a newline
+	if strings.HasSuffix(updatedContent, g.Markers.End) {
+		updatedContent += "\n"
+	}
 
 	// Compute diff
 	diff := ComputeDiff(existingContent, updatedContent)
@@ -146,6 +150,7 @@ func (g *Generator) wrapContentInMarkers(content string) string {
 		result.WriteString("\n")
 	}
 	result.WriteString(g.Markers.End)
+	result.WriteString("\n") // files end with a newline (gofmt)
 	return result.String()
 }
 

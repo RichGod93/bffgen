@@ -1,6 +1,6 @@
 # Design: Go upstream runtime (Go parity step G1), v3.15
 
-Status: accepted 2026-12-24 (all four decisions as recommended). Delivery step 1 done.
+Status: accepted 2026-12-24 (all four decisions as recommended). Delivery steps 1-2 done.
 
 ## Goal
 
@@ -129,6 +129,20 @@ regeneration, golangci-lint and generated tests (G4); Echo and Fiber servers (G5
 - `test/e2e/run.sh go-chi|go-echo|go-fiber`: after the current build checks, start `mock.js` and run
   the routing and fault-tolerance part of `checks.js` (`BFF_CHECKS=go`: no auth, RBAC or aggregate
   checks until G2/G3) with a Go config from `fixtures.py`.
+
+## Implementation notes (steps 1-2)
+
+- HEAD requests are answered by GET routes through Chi's `middleware.GetHead` (as Express does); the
+  runtime keeps them HEAD upstream.
+- Request bodies over 5 MiB (the Express limit) are answered with 413.
+- `settings.retries`, when present (including 0), is the default for backends without `retries`.
+- `generate` refuses configs that would not start or compile: unsupported methods, a backend parameter
+  not defined by `exposeAs`, parameter names other than letters/digits/_, a route defined twice (Chi
+  panics on that), a `baseUrl` without http(s)://, two backends mapping to the same Go variable.
+- `main.go` is gofmt-formatted, ends with a newline, and needs `go.mod` (for the import path of
+  `internal/upstream`) once there are routes.
+- `convert` writes backends in name order; JSON → YAML uses the Node.js defaults (10s, 2 retries) in
+  `settings`, and keeps `requiresAuth` and `roles` (with a warning that Go does not enforce them yet).
 
 ## Decisions for review
 

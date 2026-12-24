@@ -13,17 +13,15 @@ import (
 	"github.com/RichGod93/bffgen/v3/internal/templates"
 )
 
-// goRuntimeFiles are the files of internal/upstream in generated Go projects
-var goRuntimeFiles = []string{"upstream.go", "breaker.go"}
-
 func TestGoRuntimeTemplates(t *testing.T) {
-	for _, name := range goRuntimeFiles {
-		data, err := templates.TemplateFS.ReadFile("go/upstream/" + name + ".tmpl")
+	for _, f := range goRuntimeFiles {
+		name := f.template
+		data, err := templates.TemplateFS.ReadFile("go/upstream/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(data, []byte("(bffgen:runtime 1)")) {
-			t.Errorf("%s: no runtime marker", name)
+		if runtimeVersionOf(data) != f.version {
+			t.Errorf("%s: runtime marker %d, want %d", name, runtimeVersionOf(data), f.version)
 		}
 		if bytes.Contains(data, []byte("{{")) {
 			t.Errorf("%s: contains template actions; the runtime is copied as is", name)
@@ -51,11 +49,14 @@ func TestGoRuntime(t *testing.T) {
 	}
 	// the go version generated projects declare (init_go.go)
 	write("go.mod", []byte("module example.com/upstream\n\ngo 1.25.0\n"))
-	for _, name := range goRuntimeFiles {
-		data, err := templates.TemplateFS.ReadFile("go/upstream/" + name + ".tmpl")
+	var runtimeNames []string
+	for _, f := range goRuntimeFiles {
+		data, err := templates.TemplateFS.ReadFile("go/upstream/" + f.template)
 		if err != nil {
 			t.Fatal(err)
 		}
+		name := filepath.Base(f.path)
+		runtimeNames = append(runtimeNames, name)
 		write(name, data)
 	}
 	tests, err := fs.Glob(os.DirFS("testdata/go_runtime"), "*_test.go")
@@ -79,7 +80,7 @@ func TestGoRuntime(t *testing.T) {
 			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
-	cmd := exec.Command(filepath.Join(filepath.Dir(goBin), "gofmt"), append([]string{"-l"}, goRuntimeFiles...)...)
+	cmd := exec.Command(filepath.Join(filepath.Dir(goBin), "gofmt"), append([]string{"-l"}, runtimeNames...)...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err == nil && len(bytes.TrimSpace(out)) > 0 {
 		t.Errorf("runtime files not gofmt-formatted: %s", out)

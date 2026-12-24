@@ -53,6 +53,12 @@ var pythonRuntimeFiles = []runtimeFile{
 	{template: "authorize.py.tmpl", version: 1, path: filepath.Join("utils", "authorize.py"), userIfUnmarked: true},
 }
 
+// goRuntimeFiles are written and kept current by generate in Go projects (templates under go/upstream)
+var goRuntimeFiles = []runtimeFile{
+	{template: "upstream.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "upstream.go"), userIfUnmarked: true},
+	{template: "breaker.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "breaker.go"), userIfUnmarked: true},
+}
+
 // runtimeAction describes what ensureRuntimeFiles did (or would do) to one file
 type runtimeAction struct {
 	Path   string
@@ -106,6 +112,15 @@ func ensurePythonRuntimeFiles(projectDir string, write bool) ([]runtimeAction, e
 		return string(content), err
 	}
 	return ensureRuntimeFiles(projectDir, pythonRuntimeFiles, render, write)
+}
+
+// ensureGoRuntimeFiles keeps internal/upstream in projectDir current (see ensureRuntimeFiles)
+func ensureGoRuntimeFiles(projectDir string, write bool) ([]runtimeAction, error) {
+	render := func(name string) (string, error) {
+		content, err := templates.TemplateFS.ReadFile("go/upstream/" + name)
+		return string(content), err
+	}
+	return ensureRuntimeFiles(projectDir, goRuntimeFiles, render, write)
 }
 
 // ensureRuntimeFiles makes sure the runtime files in projectDir exist and match their version.

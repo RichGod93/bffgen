@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/RichGod93/bffgen/v3/internal/types"
 	"gopkg.in/yaml.v3"
@@ -82,8 +83,8 @@ func ConvertJSONToYAML(outputPath string) error {
 
 	fmt.Printf("📄 Converted bffgen.config.json → %s\n", outputPath)
 	if n := countProtectedEndpoints(nodeConfig); n > 0 {
-		fmt.Printf("⚠️  %d converted endpoint(s) have \"requiresAuth\" or \"roles\". Go configs have no per-endpoint\n", n)
-		fmt.Println("   authentication or roles, so these endpoints are not protected in the Go project.")
+		fmt.Printf("⚠️  %d converted endpoint(s) have \"requiresAuth\" or \"roles\". They are kept in the YAML, but\n", n)
+		fmt.Println("   Go projects do not enforce them yet, so these endpoints are not protected in the Go project.")
 	}
 	if aggregates, _ := nodeConfig["aggregates"].([]interface{}); len(aggregates) > 0 {
 		fmt.Printf("⚠️  %d aggregate(s) were not converted; Go projects define aggregators differently\n", len(aggregates))
@@ -149,20 +150,48 @@ func convertGoConfigToNodeJS(config *types.BFFConfig) map[string]interface{} {
 		"backends": []interface{}{},
 	}
 
-	// Convert services to backends
+	// Convert services to backends, in name order so the output is deterministic
+	names := make([]string, 0, len(config.Services))
+	for name := range config.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	backends := []interface{}{}
-	for serviceName, service := range config.Services {
+	for _, serviceName := range names {
+		service := config.Services[serviceName]
 		backend := map[string]interface{}{
 			"name":    serviceName,
 			"baseUrl": service.BaseURL,
-			"timeout": 30000,
-			"retries": 3,
 			"healthCheck": map[string]interface{}{
 				"enabled":  true,
 				"path":     "/health",
 				"interval": 60000,
 			},
 			"endpoints": []interface{}{},
+		}
+		// resilience settings: the service's own, else the Go defaults from settings
+		if timeout := yamlNumberOrString(service.Timeout); timeout != nil {
+			backend["timeout"] = timeout
+		} else if config.Settings.Timeout != "" {
+			backend["timeout"] = config.Settings.Timeout
+		}
+		if service.Retries != nil {
+			backend["retries"] = *service.Retries
+		} else if config.Settings.Retries != nil {
+			backend["retries"] = *config.Settings.Retries
+		}
+		if cb := service.CircuitBreaker; cb != nil {
+			breaker := map[string]interface{}{}
+			if cb.Enabled != nil {
+				breaker["enabled"] = *cb.Enabled
+			}
+			if cb.FailureThreshold != nil {
+				breaker["failureThreshold"] = *cb.FailureThreshold
+			}
+			if reset := yamlNumberOrString(cb.ResetTimeout); reset != nil {
+				breaker["resetTimeout"] = reset
+			}
+			backend["circuitBreaker"] = breaker
 		}
 
 		// Convert endpoints
@@ -173,8 +202,10 @@ func convertGoConfigToNodeJS(config *types.BFFConfig) map[string]interface{} {
 				"path":         endpoint.Path,
 				"method":       endpoint.Method,
 				"exposeAs":     endpoint.ExposeAs,
-				"requiresAuth": false,
-				"timeout":      30000,
+				"requiresAuth": endpoint.RequiresAuth || len(endpoint.Roles) > 0,
+			}
+			if len(endpoint.Roles) > 0 {
+				ep["roles"] = endpoint.Roles
 			}
 			endpoints = append(endpoints, ep)
 		}
@@ -192,10 +223,11 @@ func convertGoConfigToNodeJS(config *types.BFFConfig) map[string]interface{} {
 func convertNodeJSConfigToGo(nodeConfig map[string]interface{}) *types.BFFConfig {
 	config := &types.BFFConfig{
 		Services: make(map[string]types.Service),
+		// the Node.js defaults, so backends without their own settings behave the same
 		Settings: types.Settings{
 			Port:    8080,
-			Timeout: "30s",
-			Retries: 3,
+			Timeout: "10s",
+			Retries: intPtr(2),
 		},
 	}
 
@@ -223,7 +255,21 @@ func convertNodeJSConfigToGo(nodeConfig map[string]interface{}) *types.BFFConfig
 
 			service := types.Service{
 				BaseURL:   baseURL,
+				Timeout:   jsonNumberOrString(backend["timeout"]),
 				Endpoints: []types.Endpoint{},
+			}
+			if retries, ok := wholeNumber(backend["retries"]); ok {
+				service.Retries = intPtr(retries)
+			}
+			if breaker, ok := backend["circuitBreaker"].(map[string]interface{}); ok {
+				cb := &types.CircuitBreaker{ResetTimeout: jsonNumberOrString(breaker["resetTimeout"])}
+				if enabled, ok := breaker["enabled"].(bool); ok {
+					cb.Enabled = &enabled
+				}
+				if threshold, ok := wholeNumber(breaker["failureThreshold"]); ok {
+					cb.FailureThreshold = intPtr(threshold)
+				}
+				service.CircuitBreaker = cb
 			}
 
 			// Convert endpoints
@@ -240,6 +286,14 @@ func convertNodeJSConfigToGo(nodeConfig map[string]interface{}) *types.BFFConfig
 						Method:   getStringOrDefault(endpoint, "method", "GET"),
 						ExposeAs: getStringOrDefault(endpoint, "exposeAs", ""),
 					}
+					ep.RequiresAuth, _ = endpoint["requiresAuth"].(bool)
+					if roles, ok := endpoint["roles"].([]interface{}); ok {
+						for _, r := range roles {
+							if role, ok := r.(string); ok {
+								ep.Roles = append(ep.Roles, role)
+							}
+						}
+					}
 
 					service.Endpoints = append(service.Endpoints, ep)
 				}
@@ -250,6 +304,40 @@ func convertNodeJSConfigToGo(nodeConfig map[string]interface{}) *types.BFFConfig
 	}
 
 	return config
+}
+
+func intPtr(n int) *int { return &n }
+
+// wholeNumber returns a JSON number that is a non-negative whole number as an int
+func wholeNumber(v interface{}) (int, bool) {
+	n, ok := v.(float64)
+	if !ok || n < 0 || n != float64(int(n)) {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// jsonNumberOrString carries a JSON time setting (ms or a duration string) into the YAML
+// config: whole numbers as int, strings as they are, anything else (or nothing) as nil
+func jsonNumberOrString(v interface{}) interface{} {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	if n, ok := wholeNumber(v); ok {
+		return n
+	}
+	return nil
+}
+
+// yamlNumberOrString returns a YAML time setting (ms or a duration string) for JSON, or nil
+func yamlNumberOrString(v interface{}) interface{} {
+	switch t := v.(type) {
+	case int, string:
+		return t
+	case float64:
+		return t
+	}
+	return nil
 }
 
 // getStringOrDefault safely gets a string value with a default

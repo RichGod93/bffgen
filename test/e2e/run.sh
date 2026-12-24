@@ -155,8 +155,8 @@ case "$lang" in
     "$work/server" >"$work/server.log" 2>&1 & server=$!
     trap 'kill $server 2>/dev/null' EXIT
     step "serves /health" sh -c 'for _ in $(seq 100); do curl -fs localhost:8080/health >/dev/null && exit 0; sleep 0.2; done; exit 1'
-    # registered and proxied: no backend is running, so 502 (an unknown route would be 404)
-    step "proxy route registered (502 without backend)" sh -c '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST localhost:8080/api/auth/login)" = 502 ]'
+    # registered and proxied: no backend is running, so 503 UPSTREAM_UNAVAILABLE (an unknown route would be 404)
+    step "proxy route registered (503 without backend)" sh -c '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST localhost:8080/api/auth/login)" = 503 ]'
     exit $status
     ;;
   *) echo "unsupported language: $lang" >&2; exit 2 ;;

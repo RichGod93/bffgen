@@ -79,8 +79,11 @@ require (
 // between bffgen markers so generate can update it. Echo and Fiber are not generated yet; those
 // projects get the Chi server too.
 func createGoMainFile(projectName, framework, corsConfig string) error {
-	generator := scaffolding.NewGenerator()
-	content := generator.WrapContent(generateServerContent(&types.BFFConfig{}))
+	server, err := generateServerContent(&types.BFFConfig{}, projectName)
+	if err != nil {
+		return err
+	}
+	content := scaffolding.NewGenerator().WrapContent(server)
 	return os.WriteFile(filepath.Join(projectName, "main.go"), []byte(content), utils.ProjectFilePerm)
 }
 

@@ -6,10 +6,14 @@ package commands
 
 import (
 	"fmt"
+	"go/format"
 	"os"
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
+	"github.com/RichGod93/bffgen/v3/internal/templates"
 	"github.com/RichGod93/bffgen/v3/internal/types"
 	"github.com/RichGod93/bffgen/v3/internal/utils"
 )
@@ -85,11 +89,52 @@ func generateGo() error {
 		fmt.Printf("ℹ️  Skipped %d already generated routes (use --force to regenerate)\n", skippedRoutes)
 	}
 
+	// Render and check everything before writing anything
+	modulePath := ""
+	if backends, err := goBackends(config); err != nil {
+		return err
+	} else if len(backends) > 0 {
+		if modulePath, err = goModulePath("go.mod"); err != nil {
+			return err
+		}
+	}
+	content, err := generateServerContent(config, modulePath)
+	if err != nil {
+		return err
+	}
+	write := !checkMode && !dryRun
+	runtimeActions, err := ensureGoRuntimeFiles(".", false)
+	if err != nil {
+		return fmt.Errorf("failed to check runtime files: %w", err)
+	}
+	for _, f := range goRuntimeFiles {
+		if conflict := runtimeConflict(runtimeActions, f.path); conflict != "" {
+			return fmt.Errorf("%s is your own file (no bffgen:runtime marker), but generated routes need bffgen's; rename it and run 'bffgen generate' again", conflict)
+		}
+	}
+	if protected := protectedGoEndpoints(config); len(protected) > 0 {
+		LogWarning("Go projects do not enforce \"requiresAuth\" or \"roles\" yet; these endpoints are NOT protected:")
+		for _, endpoint := range protected {
+			fmt.Printf("   - %s\n", endpoint)
+		}
+	}
+
+	// The routes in main.go use internal/upstream; create or upgrade it first
+	if write {
+		if runtimeActions, err = ensureGoRuntimeFiles(".", true); err != nil {
+			return fmt.Errorf("failed to update runtime files: %w", err)
+		}
+	}
+	printRuntimeActions(runtimeActions, write)
+
 	// main.go is the whole server (Chi router, health check, proxy routes), between bffgen markers
-	if err := generateServerMainWithScaffolding(config, generator); err != nil {
+	if err := generateServerMainWithScaffolding(content, generator); err != nil {
 		return fmt.Errorf("failed to generate main.go: %w", err)
 	}
 	state.TrackGeneratedFile("main.go", "", true)
+	if checkMode && runtimeChangesPending(runtimeActions) {
+		return fmt.Errorf("runtime files are out of date; run 'bffgen generate'")
+	}
 
 	// Save generation state
 	if !checkMode && !dryRun {
@@ -103,6 +148,7 @@ func generateGo() error {
 		fmt.Println("✅ Code generation completed!")
 		fmt.Printf("📁 Updated files:\n")
 		fmt.Println("   - main.go (server and proxy routes)")
+		fmt.Println("   - internal/upstream (bffgen runtime: timeouts, retries, circuit breaker)")
 		if newRoutes > 0 {
 			fmt.Printf("   - Added %d new routes\n", newRoutes)
 		}
@@ -111,6 +157,7 @@ func generateGo() error {
 		}
 		fmt.Println()
 		fmt.Println("🚀 Run 'go mod tidy && go run .' to start your BFF server")
+		fmt.Println("   Path parameters are now registered as {id}: routes such as /api/users/:id work since bffgen 3.15.")
 		fmt.Println()
 		fmt.Println("📮 Generate Postman collection: bffgen postman")
 		fmt.Println("   This creates a ready-to-import collection for testing your BFF endpoints")
@@ -121,70 +168,16 @@ func generateGo() error {
 	return nil
 }
 
-func generateProxyRoutesCode(config *types.BFFConfig) string {
-	var routes strings.Builder
-	routes.WriteString("\t// Generated proxy routes\n")
-
-	for serviceName, service := range config.Services {
-		routes.WriteString(fmt.Sprintf("\t// %s service routes\n", serviceName))
-		for _, endpoint := range service.Endpoints {
-			method := chiMethod(endpoint.Method)
-			routes.WriteString(fmt.Sprintf("\tr.%s(\"%s\", createProxyHandler(\"%s\", \"%s\"))\n",
-				method, endpoint.ExposeAs, service.BaseURL, endpoint.Path))
-		}
-		routes.WriteString("\n")
-	}
-
-	return routes.String()
-}
-
-func generateProxyHandlerFunction() string {
-	return `// createProxyHandler creates a reverse proxy handler for the given backend URL and path
-func createProxyHandler(backendURL, backendPath string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		// Parse the backend URL
-		target, err := url.Parse(backendURL)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("Invalid backend URL: %v", err), http.StatusInternalServerError)
-			return
-		}
-
-		// Create reverse proxy
-		proxy := httputil.NewSingleHostReverseProxy(target)
-		
-		// Configure proxy behavior
-		proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Printf("Proxy error: %v", err)
-			http.Error(w, "Bad Gateway", http.StatusBadGateway)
-		}
-
-		// Modify the request to use the backend path
-		originalPath := r.URL.Path
-		r.URL.Path = backendPath
-		r.URL.Host = target.Host
-		r.URL.Scheme = target.Scheme
-		r.Header.Set("X-Forwarded-Host", r.Header.Get("Host"))
-		r.Host = target.Host
-
-		// Log the proxy request
-		log.Printf("Proxying %s %s -> %s%s", r.Method, originalPath, backendURL, backendPath)
-
-		// Serve the proxy request
-		proxy.ServeHTTP(w, r)
-	}
-}`
-}
-
 // legacyGoMainMarker identifies the placeholder main.go written by bffgen init before 3.14.1
 const legacyGoMainMarker = `http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "BFF server is running!")
+		_, _ = fmt.Fprint(w, "BFF server is running!")
 	})`
 
 // generateServerMainWithScaffolding writes the server to main.go between bffgen markers.
 // Before 3.14.1, init wrote a placeholder main.go and generate appended the routes after it, outside
 // any function, which did not compile; such a file (placeholder, with or without that block) is
 // replaced. A main.go without markers that is not the placeholder is the user's and is left alone.
-func generateServerMainWithScaffolding(config *types.BFFConfig, generator *scaffolding.Generator) error {
+func generateServerMainWithScaffolding(content string, generator *scaffolding.Generator) error {
 	const file = "main.go"
 	if existing, err := os.ReadFile(file); err == nil {
 		content := string(existing)
@@ -208,26 +201,222 @@ func generateServerMainWithScaffolding(config *types.BFFConfig, generator *scaff
 			return fmt.Errorf("main.go has no bffgen markers, so bffgen will not overwrite it; move your code to another file (or rename main.go) and run generate again")
 		}
 	}
-	return generator.GenerateFile(file, generateServerContent(config))
+	return generator.GenerateFile(file, content)
 }
 
-// generateServerContent generates the server main content
-func generateServerContent(config *types.BFFConfig) string {
-	var content strings.Builder
+// goRoute is one generated proxy route
+type goRoute struct {
+	ChiMethod string // Get, Post, ...
+	Pattern   string // exposed path in Chi form, e.g. /api/users/{id}
+	Method    string // backend method
+	Path      string // backend path, e.g. /users/{id}
+}
 
-	content.WriteString(`package main
+// goBackend is one backend of a generated Go server, with its resolved settings
+type goBackend struct {
+	Name, Var, EnvKey, BaseURL string
+	TimeoutMs, Retries         int
+	BreakerEnabled             bool
+	FailureThreshold           int
+	ResetTimeoutMs             int
+	Routes                     []goRoute
+}
+
+// goParamName is a path parameter name usable with Chi and internal/upstream
+var goParamName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// goBackends resolves and validates the backends of a Go config, in name order with endpoints
+// in config order, so the same config always gives the same server. Backends without endpoints
+// are left out (main.go would not use them).
+func goBackends(config *types.BFFConfig) ([]goBackend, error) {
+	if config == nil {
+		return nil, nil
+	}
+	names := make([]string, 0, len(config.Services))
+	for name := range config.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	vars := map[string]string{}
+	routes := map[string]string{}
+	var backends []goBackend
+	for _, name := range names {
+		service := config.Services[name]
+		if len(service.Endpoints) == 0 {
+			continue
+		}
+		backend := goBackend{Name: name, EnvKey: nodeEnvKey(name), BaseURL: service.BaseURL}
+		if !strings.HasPrefix(service.BaseURL, "http://") && !strings.HasPrefix(service.BaseURL, "https://") {
+			return nil, fmt.Errorf("services.%s: baseUrl %q must start with http:// or https://", name, service.BaseURL)
+		}
+		if err := applyGoResilienceConfig(&backend, service, config.Settings); err != nil {
+			return nil, fmt.Errorf("services.%s: %w", name, err)
+		}
+
+		backend.Var = goIdentifier(name)
+		if other, taken := vars[backend.Var]; taken {
+			return nil, fmt.Errorf("services %q and %q both become the Go variable %s; rename one", other, name, backend.Var)
+		}
+		vars[backend.Var] = name
+
+		for _, endpoint := range service.Endpoints {
+			method := strings.ToUpper(endpoint.Method)
+			if !nodeRouteMethods[method] {
+				return nil, fmt.Errorf("services.%s: endpoint %s has unsupported method %q", name, endpoint.ExposeAs, endpoint.Method)
+			}
+			exposeAs, path := normalizeRouteParams(endpoint.ExposeAs), normalizeRouteParams(endpoint.Path)
+			if err := validateNodeRoutePaths(exposeAs, path); err != nil {
+				return nil, fmt.Errorf("services.%s: %w", name, err)
+			}
+			for _, param := range routeParams(exposeAs) {
+				if !goParamName.MatchString(param) {
+					return nil, fmt.Errorf("services.%s: path parameter %q in %s must be letters, digits and _", name, param, endpoint.ExposeAs)
+				}
+			}
+			route := goRoute{
+				ChiMethod: chiMethod(method),
+				Pattern:   colonParam.ReplaceAllString(exposeAs, "{$1}"),
+				Method:    method,
+				Path:      colonParam.ReplaceAllString(path, "{$1}"),
+			}
+			// Chi panics at start-up on a pattern registered twice; parameter names don't matter
+			key := method + " " + colonParam.ReplaceAllString(exposeAs, ":")
+			if other, taken := routes[key]; taken {
+				return nil, fmt.Errorf("%s %s is defined twice (services %s and %s)", method, endpoint.ExposeAs, other, name)
+			}
+			routes[key] = name
+			backend.Routes = append(backend.Routes, route)
+		}
+		backends = append(backends, backend)
+	}
+	return backends, nil
+}
+
+// applyGoResilienceConfig reads timeout, retries and circuitBreaker of a service the same way as
+// for bffgen.config.json; settings.timeout and settings.retries are the defaults of services
+// that don't set their own.
+func applyGoResilienceConfig(backend *goBackend, service types.Service, settings types.Settings) error {
+	// as the JSON config would hold them: numbers are float64
+	jsonValue := func(v interface{}) interface{} {
+		if n, ok := v.(int); ok {
+			return float64(n)
+		}
+		return v
+	}
+	raw := map[string]interface{}{}
+	if service.Timeout != nil {
+		raw["timeout"] = jsonValue(service.Timeout)
+	} else if settings.Timeout != "" {
+		raw["timeout"] = settings.Timeout
+	}
+	if service.Retries != nil {
+		raw["retries"] = float64(*service.Retries)
+	} else if settings.Retries != nil {
+		raw["retries"] = float64(*settings.Retries)
+	}
+	if cb := service.CircuitBreaker; cb != nil {
+		breaker := map[string]interface{}{}
+		if cb.Enabled != nil {
+			breaker["enabled"] = *cb.Enabled
+		}
+		if cb.FailureThreshold != nil {
+			breaker["failureThreshold"] = float64(*cb.FailureThreshold)
+		}
+		if cb.ResetTimeout != nil {
+			breaker["resetTimeout"] = jsonValue(cb.ResetTimeout)
+		}
+		raw["circuitBreaker"] = breaker
+	}
+
+	var r templates.RouteTemplateData
+	if err := applyResilienceConfig(&r, raw); err != nil {
+		return err
+	}
+	backend.TimeoutMs, backend.Retries = r.Timeout, r.Retries
+	backend.BreakerEnabled, backend.FailureThreshold, backend.ResetTimeoutMs = r.BreakerEnabled, r.FailureThreshold, r.ResetTimeout
+	return nil
+}
+
+// goIdentifier returns the Go variable for a backend, e.g. user-service -> userServiceBackend
+func goIdentifier(serviceName string) string {
+	id := nodeIdentifier(serviceName)
+	if id == "" || id[0] >= '0' && id[0] <= '9' {
+		id = "b" + id
+	}
+	return id + "Backend"
+}
+
+// goDuration renders milliseconds as a Go duration expression
+func goDuration(ms int) string {
+	if ms%1000 == 0 {
+		return fmt.Sprintf("%d * time.Second", ms/1000)
+	}
+	return fmt.Sprintf("%d * time.Millisecond", ms)
+}
+
+// goModulePath returns the module path declared in a go.mod file
+func goModulePath(goModFile string) (string, error) {
+	data, err := os.ReadFile(goModFile)
+	if err != nil {
+		return "", fmt.Errorf("%s is needed to import internal/upstream: %w", goModFile, err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" {
+			return strings.Trim(fields[1], `"`), nil
+		}
+	}
+	return "", fmt.Errorf("%s has no module line", goModFile)
+}
+
+// protectedGoEndpoints lists the endpoints with requiresAuth or roles, which Go projects do not
+// enforce yet
+func protectedGoEndpoints(config *types.BFFConfig) []string {
+	var list []string
+	for name, service := range config.Services {
+		for _, endpoint := range service.Endpoints {
+			if endpoint.RequiresAuth || len(endpoint.Roles) > 0 {
+				list = append(list, fmt.Sprintf("%s %s (%s)", strings.ToUpper(endpoint.Method), endpoint.ExposeAs, name))
+			}
+		}
+	}
+	sort.Strings(list)
+	return list
+}
+
+// generateServerContent renders main.go: a Chi server with a health check and one proxy route per
+// endpoint, each backend served by internal/upstream (imported from modulePath). The output is
+// gofmt-formatted and depends only on the config.
+func generateServerContent(config *types.BFFConfig, modulePath string) (string, error) {
+	backends, err := goBackends(config)
+	if err != nil {
+		return "", err
+	}
+	port := 8080
+	if config != nil && config.Settings.Port > 0 {
+		port = config.Settings.Port
+	}
+
+	var b strings.Builder
+	b.WriteString(`package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
+	"os"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
-)
+`)
+	if len(backends) > 0 {
+		fmt.Fprintf(&b, "\n\t%q\n", modulePath+"/internal/upstream")
+	}
+	b.WriteString(`)
 
 func main() {
 	r := chi.NewRouter()
@@ -235,6 +424,7 @@ func main() {
 	// Middleware
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(middleware.GetHead) // HEAD requests are answered by the GET routes
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"*"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
@@ -247,64 +437,54 @@ func main() {
 	// Health check endpoint
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprint(w, "BFF server is running!")
+		_, _ = fmt.Fprint(w, "BFF server is running!")
 	})
-
-	// Generated proxy routes
 `)
-
-	// Add proxy routes
-	for serviceName, service := range config.Services {
-		content.WriteString(fmt.Sprintf("\t// %s service routes\n", serviceName))
-		for _, endpoint := range service.Endpoints {
-			method := chiMethod(endpoint.Method)
-			content.WriteString(fmt.Sprintf("\tr.%s(\"%s\", createProxyHandler(\"%s\", \"%s\"))\n",
-				method, endpoint.ExposeAs, service.BaseURL, endpoint.Path))
-		}
-		content.WriteString("\n")
+	if len(backends) > 0 {
+		b.WriteString(`
+	// Backends, from bff.config.yaml. Each can be overridden with environment variables
+	// (<NAME>_URL, <NAME>_TIMEOUT, <NAME>_RETRIES, ...; see internal/upstream/upstream.go).
+`)
 	}
-
-	content.WriteString(fmt.Sprintf(`
-	fmt.Println("🚀 BFF server starting on :%d")
-	log.Fatal(http.ListenAndServe(":%d", r))
+	for _, backend := range backends {
+		fmt.Fprintf(&b, "\t%s := upstream.New(%q, upstream.Options{\n", backend.Var, backend.Name)
+		fmt.Fprintf(&b, "\t\tEnvKey: %q,\n", backend.EnvKey)
+		fmt.Fprintf(&b, "\t\tBaseURL: %q,\n", backend.BaseURL)
+		fmt.Fprintf(&b, "\t\tTimeout: %s,\n", goDuration(backend.TimeoutMs))
+		fmt.Fprintf(&b, "\t\tRetries: %d,\n", backend.Retries)
+		fmt.Fprintf(&b, "\t\tBreaker: upstream.BreakerOptions{Enabled: %t, FailureThreshold: %d, ResetTimeout: %s},\n",
+			backend.BreakerEnabled, backend.FailureThreshold, goDuration(backend.ResetTimeoutMs))
+		b.WriteString("\t})\n")
+		for _, route := range backend.Routes {
+			fmt.Fprintf(&b, "\tr.%s(%q, %s.Proxy(%q, %q, chi.URLParam))\n", route.ChiMethod, route.Pattern, backend.Var, route.Method, route.Path)
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, `
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "%d"
+	}
+	server := &http.Server{
+		Addr:              ":" + port,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		// no WriteTimeout: backend calls are bounded by their own timeouts and retries
+	}
+	fmt.Printf("🚀 BFF server starting on :%%s\n", port)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
 }
+`, port)
 
-// createProxyHandler creates a reverse proxy handler for the given backend URL and path
-func createProxyHandler(backendURL, backendPath string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		// Parse the backend URL
-		target, err := url.Parse(backendURL)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("Invalid backend URL: %%v", err), http.StatusInternalServerError)
-			return
-		}
-
-		// Create reverse proxy
-		proxy := httputil.NewSingleHostReverseProxy(target)
-		
-		// Configure proxy behavior
-		proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Printf("Proxy error: %%v", err)
-			http.Error(w, "Bad Gateway", http.StatusBadGateway)
-		}
-
-		// Modify the request to use the backend path
-		originalPath := r.URL.Path
-		r.URL.Path = backendPath
-		r.URL.Host = target.Host
-		r.URL.Scheme = target.Scheme
-		r.Header.Set("X-Forwarded-Host", r.Header.Get("Host"))
-		r.Host = target.Host
-
-		// Log the proxy request
-		log.Printf("Proxying %%s %%s -> %%s%%s", r.Method, originalPath, backendURL, backendPath)
-
-		// Serve the proxy request
-		proxy.ServeHTTP(w, r)
+	formatted, err := format.Source([]byte(b.String()))
+	if err != nil {
+		return "", fmt.Errorf("generated main.go does not parse (bffgen bug): %w", err)
 	}
-}`, config.Settings.Port, config.Settings.Port))
-
-	return content.String()
+	return string(formatted), nil
 }
 
 // chiMethod converts HTTP method to Chi router method name
