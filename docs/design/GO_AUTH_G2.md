@@ -1,6 +1,6 @@
 # Design: Go auth, roles and rate limiting (Go parity step G2), v3.16
 
-Status: draft for review (2026-12-24). Decisions at the end.
+Status: accepted 2026-12-24, decisions 1–6 as recommended. Step 1 (runtime) implemented.
 
 ## Goal
 
@@ -124,8 +124,9 @@ r.Group(func(r chi.Router) {
 
 - Order: rate limit first, then auth, as in Express (the limiter counts rejected requests too).
 - `bff.NewAuth` is written only if some endpoint needs it, so a project without protected routes needs
-  no `JWT_SECRET` and no JWT dependency is used. The JWT library is still in `go.mod` from `init`;
-  `go mod tidy` removes it if unused.
+  no `JWT_SECRET`. The JWT module is still a dependency: `internal/bff` is in every project, and
+  `go mod tidy` keeps the modules of all its packages. `init` pins it in `go.mod` (v5.4.0, the version
+  `TestGoRuntime` tests, `goRuntimeRequires`).
 - CORS: `CORS_ORIGINS` (comma-separated) overrides the origins `init` asked for. Those are written into
   `main.go` as the default instead of being dropped.
   - Allowed headers: `Authorization`, `Content-Type`, `Accept` and `X-Request-ID`; `X-Request-ID` is
@@ -201,6 +202,22 @@ r.Group(func(r chi.Router) {
      and the CHANGELOG.
 
    One commit.
+
+## Implementation notes (step 1)
+
+- `RequestID` sets the validated ID on the incoming request's `X-Request-Id` header. `internal/upstream`
+  forwards that header when it is well formed, so `upstream` does not import `bff` (and the JWT module).
+  Projects whose `main.go` does not use the middleware yet forward only well-formed IDs too.
+- A client's rate-limit window starts with its first request (express-rate-limit 7+ memory store);
+  ended windows are dropped once per window, so memory holds only the clients of the last window.
+  `RateLimitOptions.Key` replaces the client key, e.g. with a header set by a trusted proxy.
+- `roles` present in the claims wins over `role` even when it is empty or not an array, as in Node.js
+  (`user.roles !== undefined ? user.roles : user.role`).
+- `Auth.Sign` is exported for tests and login routes of the user's own; `ClaimsFrom` and `UserID` give
+  handlers the verified claims.
+- `TestGoRuntime` now builds both packages in one temporary module (`go mod tidy` fetches the JWT module),
+  with tests in `testdata/go_runtime/<package>/`. Breaking HS256-only parsing or claim validation on
+  purpose makes the expired, `nbf` and HS512 cases fail.
 
 ## Decisions for review
 

@@ -62,10 +62,19 @@ var pythonRuntimeFiles = []runtimeFile{
 	{template: "authorize.py.tmpl", version: 1, path: filepath.Join("utils", "authorize.py"), userIfUnmarked: true},
 }
 
-// goRuntimeFiles are written and kept current by generate in Go projects (templates under go/upstream)
+// goRuntimeFiles are written and kept current by generate in Go projects (templates under go/)
 var goRuntimeFiles = []runtimeFile{
-	{template: "upstream.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "upstream.go"), userIfUnmarked: true},
-	{template: "breaker.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "breaker.go"), userIfUnmarked: true},
+	{template: "upstream/upstream.go.tmpl", version: 2, path: filepath.Join("internal", "upstream", "upstream.go"), userIfUnmarked: true},
+	{template: "upstream/breaker.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "breaker.go"), userIfUnmarked: true},
+	// Added in 3.16: JWT auth and roles, rate limiting, request IDs
+	{template: "bff/auth.go.tmpl", version: 1, path: filepath.Join("internal", "bff", "auth.go"), userIfUnmarked: true},
+	{template: "bff/ratelimit.go.tmpl", version: 1, path: filepath.Join("internal", "bff", "ratelimit.go"), userIfUnmarked: true},
+	{template: "bff/requestid.go.tmpl", version: 1, path: filepath.Join("internal", "bff", "requestid.go"), userIfUnmarked: true},
+}
+
+// goRuntimeRequires are the modules the Go runtime files import, as go.mod require lines
+var goRuntimeRequires = []string{
+	"github.com/golang-jwt/jwt/v5 v5.4.0",
 }
 
 // runtimeAction describes what ensureRuntimeFiles did (or would do) to one file
@@ -123,10 +132,10 @@ func ensurePythonRuntimeFiles(projectDir string, write bool) ([]runtimeAction, e
 	return ensureRuntimeFiles(projectDir, pythonRuntimeFiles, render, write)
 }
 
-// ensureGoRuntimeFiles keeps internal/upstream in projectDir current (see ensureRuntimeFiles)
+// ensureGoRuntimeFiles keeps internal/upstream and internal/bff in projectDir current (see ensureRuntimeFiles)
 func ensureGoRuntimeFiles(projectDir string, write bool) ([]runtimeAction, error) {
 	render := func(name string) (string, error) {
-		content, err := templates.TemplateFS.ReadFile("go/upstream/" + name)
+		content, err := templates.TemplateFS.ReadFile("go/" + name)
 		return string(content), err
 	}
 	return ensureRuntimeFiles(projectDir, goRuntimeFiles, render, write)

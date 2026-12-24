@@ -1,0 +1,55 @@
+// Request IDs.
+//
+// Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when bffgen ships a
+// newer version and keeps your previous copy as requestid.go.bak.
+//
+// A well-formed incoming X-Request-ID (letters, digits and _ . : -, at most 128 characters) is
+// kept; otherwise a random UUID is generated. The ID is set on the request, so internal/upstream
+// forwards it to backends, returned in the response, and available through RequestIDFrom.
+package bff
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"net/http"
+	"regexp"
+)
+
+// RequestIDHeader is the header that carries the request ID.
+const RequestIDHeader = "X-Request-Id"
+
+var requestIDPattern = regexp.MustCompile(`^[\w.:-]{1,128}$`)
+
+type requestIDKey struct{}
+
+// ValidRequestID reports whether id is kept as the request ID.
+func ValidRequestID(id string) bool { return requestIDPattern.MatchString(id) }
+
+// RequestID is middleware that gives each request an ID (see the file comment). Use it first.
+func RequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get(RequestIDHeader)
+		if !ValidRequestID(id) {
+			id = newUUID()
+		}
+		r.Header.Set(RequestIDHeader, id)
+		w.Header().Set(RequestIDHeader, id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+	})
+}
+
+// RequestIDFrom returns the request ID set by RequestID, or "".
+func RequestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
+// newUUID returns a random (version 4) UUID.
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand, Go 1.24+)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

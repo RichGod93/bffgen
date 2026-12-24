@@ -162,6 +162,33 @@ func TestProxyPathQueryAndHeaders(t *testing.T) {
 	}
 }
 
+func TestRequestIDAndTraceHeaders(t *testing.T) {
+	b := newBackend(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	u := New("users", fast(b.URL))
+	traceparent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	cases := []struct{ sent, want string }{
+		{"trace-1", "trace-1"},
+		{"bad id <script>", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/x", nil)
+		if c.sent != "" {
+			req.Header.Set("X-Request-ID", c.sent)
+		}
+		req.Header.Set("Traceparent", traceparent)
+		req.Header.Set("Tracestate", "vendor=1")
+		serve(u, "GET", "/x", nil, req)
+		got, _ := b.last(t)
+		if v := got.Header.Get("X-Request-ID"); v != c.want {
+			t.Errorf("sent X-Request-ID %q: backend got %q, want %q", c.sent, v, c.want)
+		}
+		if got.Header.Get("Traceparent") != traceparent || got.Header.Get("Tracestate") != "vendor=1" {
+			t.Errorf("trace headers not forwarded: %v", got.Header)
+		}
+	}
+}
+
 func TestPathParam(t *testing.T) {
 	// what a router matching on the raw path returns for /users/a%2Fb, and on the decoded path otherwise
 	raw := func(*http.Request, string) string { return "a%2Fb" }

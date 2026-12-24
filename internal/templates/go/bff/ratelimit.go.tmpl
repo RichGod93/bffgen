@@ -1,0 +1,155 @@
+// Rate limiting per client IP, in memory (one process).
+//
+// Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when bffgen ships a
+// newer version and keeps your previous copy as ratelimit.go.bak.
+//
+// Each client may send RATE_LIMIT requests (default 100) per RATE_LIMIT_WINDOW (ms, default
+// 900000: 15 minutes); a client's window starts with its first request. RATE_LIMIT=0 turns rate
+// limiting off. Responses carry the RateLimit-Policy, RateLimit-Limit, RateLimit-Remaining and
+// RateLimit-Reset headers (IETF draft 6, as express-rate-limit's standardHeaders); a client over
+// the limit gets 429 Too Many Requests with Retry-After and {"error", "message", "code": "RATE_LIMITED"}.
+//
+// The client is the connection's remote address: an IPv4-mapped IPv6 address counts as its IPv4
+// address, and other IPv6 addresses are grouped by /56, so one host cannot get fresh limits by
+// rotating addresses in its subnet. Behind a reverse proxy every client has the proxy's address;
+// set the key with RateLimitOptions.Key if your proxy is trusted to send the client address.
+// Limits are per instance: with several instances, each counts its own requests.
+package bff
+
+import (
+	"math"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// CodeRateLimited is the code of a 429 answer.
+const CodeRateLimited = "RATE_LIMITED"
+
+// Defaults for zero RateLimitOptions fields.
+const (
+	DefaultRateLimit       = 100
+	DefaultRateLimitWindow = 15 * time.Minute
+)
+
+// RateLimitOptions configures RateLimit. RATE_LIMIT and RATE_LIMIT_WINDOW override Limit and Window.
+type RateLimitOptions struct {
+	Limit  int           // requests per window and client (0: 100; negative: no limit)
+	Window time.Duration // 0: 15 minutes
+	// Key returns the client of a request (default: ClientIP)
+	Key func(r *http.Request) string
+	// Now returns the current time (tests)
+	Now func() time.Time
+}
+
+type rateWindow struct {
+	start time.Time
+	count int
+}
+
+type rateLimiter struct {
+	limit     int
+	window    time.Duration
+	key       func(r *http.Request) string
+	now       func() time.Time
+	mu        sync.Mutex
+	clients   map[string]*rateWindow
+	nextSweep time.Time
+}
+
+// RateLimit returns middleware that limits the requests of each client (see the file comment).
+func RateLimit(opts RateLimitOptions) func(http.Handler) http.Handler {
+	limit := opts.Limit
+	if limit == 0 {
+		limit = DefaultRateLimit
+	}
+	if v, err := strconv.Atoi(os.Getenv("RATE_LIMIT")); err == nil {
+		limit = v
+	}
+	if limit <= 0 {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	window := opts.Window
+	if v, err := strconv.Atoi(os.Getenv("RATE_LIMIT_WINDOW")); err == nil && v > 0 {
+		window = time.Duration(v) * time.Millisecond
+	}
+	if window <= 0 {
+		window = DefaultRateLimitWindow
+	}
+	l := &rateLimiter{limit: limit, window: window, key: opts.Key, now: opts.Now, clients: map[string]*rateWindow{}}
+	if l.key == nil {
+		l.key = ClientIP
+	}
+	if l.now == nil {
+		l.now = time.Now
+	}
+	policy := strconv.Itoa(limit) + ";w=" + strconv.Itoa(int(math.Ceil(window.Seconds())))
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			count, reset := l.hit(l.key(r))
+			resetSeconds := strconv.Itoa(int(math.Ceil(reset.Seconds())))
+			h := w.Header()
+			h.Set("RateLimit-Policy", policy)
+			h.Set("RateLimit-Limit", strconv.Itoa(limit))
+			h.Set("RateLimit-Remaining", strconv.Itoa(max(0, limit-count)))
+			h.Set("RateLimit-Reset", resetSeconds)
+			if count > limit {
+				h.Set("Retry-After", resetSeconds)
+				writeJSON(w, http.StatusTooManyRequests, map[string]string{
+					"error":   "Too Many Requests",
+					"message": "Too many requests, please try again later.",
+					"code":    CodeRateLimited,
+				})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// hit counts a request of client and returns its count in the current window and the time
+// until the window ends.
+func (l *rateLimiter) hit(client string) (int, time.Duration) {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now.After(l.nextSweep) {
+		// drop ended windows once per window, so the map holds only recent clients
+		for key, cw := range l.clients {
+			if now.Sub(cw.start) >= l.window {
+				delete(l.clients, key)
+			}
+		}
+		l.nextSweep = now.Add(l.window)
+	}
+	cw := l.clients[client]
+	if cw == nil || now.Sub(cw.start) >= l.window {
+		cw = &rateWindow{start: now}
+		l.clients[client] = cw
+	}
+	cw.count++
+	return cw.count, cw.start.Add(l.window).Sub(now)
+}
+
+// ClientIP returns the rate-limit key of r: its remote IP address, IPv4 for IPv4-mapped IPv6
+// addresses, and the /56 prefix for other IPv6 addresses.
+func ClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		prefix, _ := addr.WithZone("").Prefix(56)
+		return prefix.String()
+	}
+	return addr.String()
+}

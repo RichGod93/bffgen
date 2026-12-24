@@ -149,6 +149,7 @@ func generateGo() error {
 		fmt.Printf("📁 Updated files:\n")
 		fmt.Println("   - main.go (server and proxy routes)")
 		fmt.Println("   - internal/upstream (bffgen runtime: timeouts, retries, circuit breaker)")
+		fmt.Println("   - internal/bff (bffgen runtime: JWT auth and roles, rate limiting, request IDs)")
 		if newRoutes > 0 {
 			fmt.Printf("   - Added %d new routes\n", newRoutes)
 		}

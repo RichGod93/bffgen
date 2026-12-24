@@ -1,5 +1,5 @@
 // Package upstream forwards requests to backend services.
-// Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+// Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
 // bffgen ships a newer version and keeps your previous copy as upstream.go.bak.
 //
 // Generated routes call New(...).Proxy(method, path, param) to forward a request to a backend.
@@ -66,14 +66,21 @@ const (
 var MaxRequestBody int64 = 5 << 20
 
 // Request headers passed on to backends. Hop-by-hop headers, cookies and the host header are
-// never forwarded. Content-Type is forwarded with a body.
+// never forwarded. Content-Type is forwarded with a body. X-Request-Id is forwarded when it is
+// well formed (internal/bff's RequestID middleware sets one on every request). The W3C trace
+// context headers are forwarded so a trace started before the BFF reaches the backends.
 var forwardedRequestHeaders = []string{
 	"Accept",
 	"Accept-Language",
 	"Authorization",
 	"If-Modified-Since",
 	"If-None-Match",
+	"Traceparent",
+	"Tracestate",
 }
+
+// requestIDPattern matches the request IDs that are forwarded (as internal/bff accepts them).
+var requestIDPattern = regexp.MustCompile(`^[\w.:-]{1,128}$`)
 
 // Backend response headers passed back to clients. Content-Length is set from the body, which
 // the HTTP client has already decoded, so Content-Encoding is not passed back either.
@@ -327,6 +334,9 @@ func RequestHeader(r *http.Request) http.Header {
 		if values := r.Header.Values(name); len(values) > 0 {
 			header[name] = append([]string(nil), values...)
 		}
+	}
+	if id := r.Header.Get("X-Request-Id"); requestIDPattern.MatchString(id) {
+		header.Set("X-Request-Id", id)
 	}
 	return header
 }
