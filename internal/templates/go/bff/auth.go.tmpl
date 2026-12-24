@@ -1,0 +1,243 @@
+// Package bff holds the server middleware of a generated Go BFF: JWT authentication and roles
+// (auth.go), rate limiting (ratelimit.go) and request IDs (requestid.go). Each piece is plain
+// net/http middleware, func(http.Handler) http.Handler.
+//
+// Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when bffgen ships a
+// newer version and keeps your previous copy as auth.go.bak.
+//
+// Endpoints with requiresAuth in bff.config.yaml get auth.Require(); endpoints with roles get
+// auth.Require("admin", ...). The token is read from `Authorization: Bearer <token>` (RFC 6750),
+// else from the access_token cookie. Tokens must be HS256 and signed with JWT_SECRET; exp and nbf
+// are enforced when present. Failures are answered with {"error", "message", "code"}:
+//
+//	401 Unauthorized  UNAUTHENTICATED    no token                                (WWW-Authenticate: Bearer)
+//	401 Unauthorized  TOKEN_EXPIRED      exp is in the past                      (Bearer error="invalid_token", ...)
+//	401 Unauthorized  INVALID_TOKEN      bad signature, other algorithm, malformed, or nbf in the future
+//	403 Forbidden     INSUFFICIENT_ROLE  valid token without any of the roles (the roles are not revealed)
+//
+// Roles are read from the verified claims: JWT_ROLES_CLAIM unset, the "roles" claim, else "role";
+// JWT_ROLES_CLAIM set, that claim, e.g. "cognito:groups", or a dotted path into nested claims,
+// e.g. "realm_access.roles" (Keycloak). A claim whose name contains dots, such as
+// "https://example.com/roles", is matched by its full name first. A claim may be an array of
+// strings or one string of space- or comma-separated roles.
+//
+// JWT_SECRET:
+//   - ENVIRONMENT=production: required, at least 32 characters (RFC 7518 3.2) and not one of
+//     bffgen's placeholders; otherwise NewAuth returns an error and the server does not start
+//   - otherwise, if unset: a random secret for this process, with a warning (tokens stop working
+//     when the process restarts)
+package bff
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// MinProductionSecretLength is the shortest JWT_SECRET accepted with ENVIRONMENT=production:
+// 256 bits for HS256 (RFC 7518 section 3.2).
+const MinProductionSecretLength = 32
+
+// Error codes of authentication and authorization failures.
+const (
+	CodeUnauthenticated  = "UNAUTHENTICATED"
+	CodeTokenExpired     = "TOKEN_EXPIRED"
+	CodeInvalidToken     = "INVALID_TOKEN"
+	CodeInsufficientRole = "INSUFFICIENT_ROLE"
+)
+
+// Secrets bffgen has shipped as fallbacks or in generated .env files.
+var placeholderSecrets = []string{
+	"your-secret-key-change-in-production",
+	"change-this-secret-in-production-use-at-least-32-characters",
+	"your-secret-key-change-in-production-use-min-32-chars",
+	"test-secret-key-do-not-use-in-production",
+}
+
+var bearerPattern = regexp.MustCompile(`(?i)^Bearer +(\S+)\s*$`)
+
+var roleSeparators = regexp.MustCompile(`[\s,]+`)
+
+// Production reports whether ENVIRONMENT=production.
+func Production() bool { return os.Getenv("ENVIRONMENT") == "production" }
+
+// Auth verifies tokens and checks roles. It is safe for concurrent use.
+type Auth struct {
+	key        []byte
+	rolesClaim string
+	parser     *jwt.Parser
+}
+
+// NewAuth reads JWT_SECRET and JWT_ROLES_CLAIM. With ENVIRONMENT=production it returns an error for
+// a missing, placeholder or short secret.
+func NewAuth() (*Auth, error) {
+	secret := os.Getenv("JWT_SECRET")
+	if Production() {
+		switch {
+		case secret == "":
+			return nil, errors.New("JWT_SECRET must be set when ENVIRONMENT=production")
+		case slices.Contains(placeholderSecrets, secret):
+			return nil, errors.New("JWT_SECRET is a bffgen placeholder; set a random secret, e.g. `openssl rand -base64 48`")
+		case len(secret) < MinProductionSecretLength:
+			return nil, fmt.Errorf("JWT_SECRET must be at least %d characters when ENVIRONMENT=production", MinProductionSecretLength)
+		}
+	} else if secret == "" {
+		random := make([]byte, 48)
+		if _, err := rand.Read(random); err != nil {
+			return nil, err
+		}
+		secret = base64.StdEncoding.EncodeToString(random)
+		slog.Warn("JWT_SECRET is not set: using a random secret for this process. Tokens stop working on restart.")
+	}
+	return &Auth{
+		key:        []byte(secret),
+		rolesClaim: os.Getenv("JWT_ROLES_CLAIM"),
+		parser:     jwt.NewParser(jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()})),
+	}, nil
+}
+
+type claimsKey struct{}
+
+// TokenFrom returns the bearer token of r, else its access_token cookie, else "".
+func TokenFrom(r *http.Request) string {
+	if m := bearerPattern.FindStringSubmatch(r.Header.Get("Authorization")); m != nil {
+		return m[1]
+	}
+	if cookie, err := r.Cookie("access_token"); err == nil {
+		return cookie.Value
+	}
+	return ""
+}
+
+// Verify checks a token and returns its claims. A token whose exp is in the past gives an error
+// matching jwt.ErrTokenExpired.
+func (a *Auth) Verify(token string) (jwt.MapClaims, error) {
+	claims := jwt.MapClaims{}
+	if _, err := a.parser.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return a.key, nil }); err != nil {
+		return nil, err
+	}
+	return claims, nil
+}
+
+// Sign signs claims with JWT_SECRET (HS256), e.g. for tests or a login route of your own.
+func (a *Auth) Sign(claims jwt.MapClaims) (string, error) {
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.key)
+}
+
+// Require returns middleware that needs a valid token and, if roles are given, at least one of
+// them. The claims are available to later handlers through ClaimsFrom and UserID.
+func (a *Auth) Require(roles ...string) func(http.Handler) http.Handler {
+	roles = slices.Clone(roles)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			token := TokenFrom(r)
+			if token == "" {
+				unauthorized(w, "Bearer", "Authentication required", CodeUnauthenticated)
+				return
+			}
+			claims, err := a.Verify(token)
+			switch {
+			case errors.Is(err, jwt.ErrTokenExpired):
+				unauthorized(w, `Bearer error="invalid_token", error_description="The token expired"`, "Token expired", CodeTokenExpired)
+				return
+			case err != nil:
+				unauthorized(w, `Bearer error="invalid_token"`, "Invalid token", CodeInvalidToken)
+				return
+			}
+			if len(roles) > 0 && !HasAnyRole(UserRoles(claims, a.rolesClaim), roles) {
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error": "Forbidden", "message": "Insufficient role", "code": CodeInsufficientRole,
+				})
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims)))
+		})
+	}
+}
+
+// ClaimsFrom returns the verified claims of the request, or nil when Require did not run.
+func ClaimsFrom(ctx context.Context) jwt.MapClaims {
+	claims, _ := ctx.Value(claimsKey{}).(jwt.MapClaims)
+	return claims
+}
+
+// UserID returns the userId claim of the request, else its sub claim, else "".
+func UserID(ctx context.Context) string {
+	claims := ClaimsFrom(ctx)
+	for _, name := range []string{"userId", "sub"} {
+		if id, ok := claims[name].(string); ok && id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+// UserRoles returns the roles in claims: from claim (see the package comment), or from "roles",
+// else "role", when claim is "".
+func UserRoles(claims jwt.MapClaims, claim string) []string {
+	value, ok := claims["roles"]
+	if claim != "" {
+		value = claimValue(claims, claim)
+	} else if !ok {
+		value = claims["role"]
+	}
+	var roles []string
+	switch v := value.(type) {
+	case []any:
+		for _, role := range v {
+			if s, ok := role.(string); ok && s != "" {
+				roles = append(roles, s)
+			}
+		}
+	case string:
+		for _, role := range roleSeparators.Split(v, -1) {
+			if role != "" {
+				roles = append(roles, role)
+			}
+		}
+	}
+	return roles
+}
+
+func claimValue(claims map[string]any, claim string) any {
+	if value, ok := claims[claim]; ok {
+		return value
+	}
+	var value any = claims
+	for _, key := range strings.Split(claim, ".") {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		value = object[key]
+	}
+	return value
+}
+
+// HasAnyRole reports whether granted contains at least one of roles.
+func HasAnyRole(granted, roles []string) bool {
+	return slices.ContainsFunc(roles, func(role string) bool { return slices.Contains(granted, role) })
+}
+
+func unauthorized(w http.ResponseWriter, challenge, message, code string) {
+	w.Header().Set("WWW-Authenticate", challenge)
+	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized", "message": message, "code": code})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

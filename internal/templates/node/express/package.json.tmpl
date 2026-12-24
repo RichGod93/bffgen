@@ -33,6 +33,14 @@
     "cookie-parser": "{{GetVersion "cookie-parser"}}",
     "express-validator": "{{GetVersion "express-validator"}}",
     "dotenv": "{{GetVersion "dotenv"}}",
+    "prom-client": "{{GetVersion "prom-client"}}",
+{{- if .Tracing}}
+    "@opentelemetry/api": "{{GetVersion "@opentelemetry/api"}}",
+    "@opentelemetry/sdk-node": "{{GetVersion "@opentelemetry/sdk-node"}}",
+    "@opentelemetry/exporter-trace-otlp-http": "{{GetVersion "@opentelemetry/exporter-trace-otlp-http"}}",
+    "@opentelemetry/instrumentation-http": "{{GetVersion "@opentelemetry/instrumentation-http"}}",
+    "@opentelemetry/instrumentation-express": "{{GetVersion "@opentelemetry/instrumentation-express"}}",
+{{- end}}
     "winston": "{{GetVersion "winston"}}",
 {{- if .GraphQL}}
     "@apollo/server": "{{GetVersion "@apollo/server"}}",

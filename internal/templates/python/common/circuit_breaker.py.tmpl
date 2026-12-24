@@ -1,6 +1,6 @@
 """
 Circuit breaker for resilient service calls
-Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
 bffgen ships a newer version and keeps your previous copy as circuit_breaker.py.bak.
 
 Stops calling a backend that keeps failing, so requests fail fast instead of piling up.
@@ -62,6 +62,8 @@ class CircuitBreaker:
         expected_exception: Exception type that is monitored; others pass through untouched
         name: Name used in logs and errors
         is_failure: Optional (error) -> bool, whether an error counts as a failure
+        on_state_change: Optional (state) -> None, called with "CLOSED", "OPEN" or "HALF_OPEN"
+            whenever the state changes
     """
 
     def __init__(
@@ -71,12 +73,14 @@ class CircuitBreaker:
         expected_exception: type = Exception,
         name: str = "backend",
         is_failure: Optional[Callable[[BaseException], bool]] = None,
+        on_state_change: Optional[Callable[[str], None]] = None,
     ):
         self.failure_threshold = failure_threshold
         self.timeout = timeout
         self.expected_exception = expected_exception
         self.name = name
         self.is_failure = is_failure or _default_is_failure
+        self.on_state_change = on_state_change
 
         self.state = CircuitState.CLOSED
         self.failure_count = 0
@@ -115,7 +119,7 @@ class CircuitBreaker:
         if self.state == CircuitState.OPEN:
             if self._retry_after() > 0:
                 return False
-            self.state = CircuitState.HALF_OPEN
+            self._set_state(CircuitState.HALF_OPEN)
             logger.info(f"Circuit breaker for {self.name} HALF_OPEN, sending a trial request")
         if self._trial_in_flight:
             return False
@@ -131,17 +135,23 @@ class CircuitBreaker:
         if self.state == CircuitState.HALF_OPEN:
             logger.info(f"Circuit breaker for {self.name} CLOSED after successful trial")
         self.failure_count = 0
-        self.state = CircuitState.CLOSED
+        self._set_state(CircuitState.CLOSED)
 
     def _on_failure(self) -> None:
         self.failure_count += 1
         if self.state == CircuitState.HALF_OPEN or self.failure_count >= self.failure_threshold:
-            self.state = CircuitState.OPEN
+            self._set_state(CircuitState.OPEN)
             self.opened_at = time.monotonic()
             logger.error(
                 f"Circuit breaker for {self.name} OPEN after {self.failure_count} consecutive failures, "
                 f"retrying in {self.timeout:g} s"
             )
+
+    def _set_state(self, state: CircuitState) -> None:
+        if self.state != state:
+            self.state = state
+            if self.on_state_change is not None:
+                self.on_state_change(state.name)
 
     def get_state(self) -> dict:
         """Current state, for health endpoints"""
@@ -156,6 +166,6 @@ class CircuitBreaker:
         """Manually reset circuit breaker"""
         self.failure_count = 0
         self.opened_at = None
-        self.state = CircuitState.CLOSED
+        self._set_state(CircuitState.CLOSED)
         self._trial_in_flight = False
         logger.info(f"Circuit breaker for {self.name} manually reset")

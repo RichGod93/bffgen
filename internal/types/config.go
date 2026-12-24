@@ -30,8 +30,8 @@ type Endpoint struct {
 	Path     string `yaml:"path"`
 	Method   string `yaml:"method"`
 	ExposeAs string `yaml:"exposeAs"`
-	// RequiresAuth and Roles are kept for bffgen.config.json parity; Go projects do not
-	// enforce them yet
+	// RequiresAuth: a valid JWT is required (401 otherwise). Roles: one of them is required (403
+	// otherwise; implies RequiresAuth). Same meaning as in bffgen.config.json.
 	RequiresAuth bool     `yaml:"requiresAuth,omitempty"`
 	Roles        []string `yaml:"roles,omitempty"`
 }
@@ -41,4 +41,6 @@ type Settings struct {
 	Port    int    `yaml:"port"`
 	Timeout string `yaml:"timeout"`           // default per-attempt timeout of backends, e.g. "10s"
 	Retries *int   `yaml:"retries,omitempty"` // default retries of backends
+	// CORSOrigins are the origins allowed by CORS (overridden by CORS_ORIGINS); unset: any ("*")
+	CORSOrigins []string `yaml:"corsOrigins,omitempty"`
 }

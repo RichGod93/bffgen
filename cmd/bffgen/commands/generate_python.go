@@ -159,6 +159,7 @@ func generatePython() error {
 		}
 	}
 	printRuntimeActions(actions, write)
+	printPythonMetricsHint(".", actions, write)
 
 	if write {
 		if err := plan.apply("."); err != nil {

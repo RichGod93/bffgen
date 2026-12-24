@@ -35,6 +35,7 @@ var initCmd = &cobra.Command{
 		controllerType, _ := cmd.Flags().GetString("controller-type")
 		skipTests, _ := cmd.Flags().GetBool("skip-tests")
 		skipDocs, _ := cmd.Flags().GetBool("skip-docs")
+		tracing, _ := cmd.Flags().GetBool("tracing")
 		noTUI, _ := cmd.Flags().GetBool("no-tui")
 		templateFlag, _ := cmd.Flags().GetString("template")
 
@@ -160,6 +161,12 @@ var initCmd = &cobra.Command{
 			// Python-specific options
 			PkgManager:     pkgManager,
 			AsyncEndpoints: asyncFlag,
+			Tracing:        tracing,
+		}
+		if languageKnown {
+			if err := checkTracingSupported(languageType, opts); err != nil {
+				HandleError(err, "tracing")
+			}
 		}
 
 		// Initialize project (skip prompt-based config if TUI was used)
@@ -204,6 +211,7 @@ func init() {
 	initCmd.Flags().String("controller-type", "both", "Controller type for Node.js projects (basic,aggregator,both)")
 	initCmd.Flags().Bool("skip-tests", false, "Skip test file generation")
 	initCmd.Flags().Bool("skip-docs", false, "Skip API documentation generation")
+	initCmd.Flags().Bool("tracing", false, "Add OpenTelemetry tracing, active when OTEL_EXPORTER_OTLP_ENDPOINT is set (Node.js and Python)")
 	initCmd.Flags().Bool("no-tui", false, "Disable interactive Terminal UI and use traditional prompts instead")
 	initCmd.Flags().StringP("template", "t", "", "Use an installed project template (see 'bffgen template list' and 'bffgen template install')")
 
@@ -295,6 +303,7 @@ func initializeFromTemplate(projectName, templateName string) error {
 
 	// Create dependency files
 	opts := ProjectOptions{
+		CORSOrigins:      corsOrigins,
 		MiddlewareFlag:   "all",
 		ControllerType:   "both",
 		SkipTests:        false,

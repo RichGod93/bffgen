@@ -1,6 +1,6 @@
 /**
  * GraphQL runtime for generated resolvers
- * Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as graphql.js.bak.
  *
  * src/graphql/resolvers.generated.js builds its resolvers from:
@@ -45,6 +45,7 @@ const { GraphQLError, GraphQLScalarType, Kind } = require('graphql');
 const { UpstreamError } = require('../services/httpClient');
 const { CircuitOpenError } = require('./circuit-breaker');
 const { request, requestHeaders } = require('./upstream');
+const metrics = require('./metrics');
 const { tokenFrom, verifyToken } = require('../middleware/auth');
 const { hasAnyRole } = require('../middleware/authorize');
 
@@ -233,9 +234,11 @@ function endpointResolver(upstream, route, { params = [], auth = false, roles = 
  * @param {Object} [options] - params, auth and roles, as for endpointResolver()
  */
 function aggregateResolver(sources, { params = [], auth = false, roles = [] } = {}) {
-  return async (parent, args, context) => {
+  return async (parent, args, context, info) => {
     checkAccess(context, auth, roles);
     const values = Object.fromEntries(params.map(name => [name, args[name]]));
+    // bffgen_aggregate_responses_total is labelled with the field, e.g. "Query.dashboard"
+    const name = info ? `${info.parentType.name}.${info.fieldName}` : '';
     const results = await Promise.all(sources.map(source =>
       callEndpoint(source.upstream, { method: 'GET', path: source.path }, { params: values }, context).then(
         data => ({ data }),
@@ -251,8 +254,10 @@ function aggregateResolver(sources, { params = [], auth = false, roles = [] } = 
     const allFailed = results.every(result => 'error' in result);
     const decisive = results.find((result, i) => 'error' in result && (sources[i].required || allFailed));
     if (decisive) {
+      metrics.recordAggregate(name, 'failed');
       throw decisive.error;
     }
+    metrics.recordAggregate(name, results.some(result => 'error' in result) ? 'partial' : 'complete');
     const value = { sources: {} };
     results.forEach((result, i) => {
       const { as } = sources[i];

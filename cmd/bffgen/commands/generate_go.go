@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
@@ -112,12 +113,6 @@ func generateGo() error {
 			return fmt.Errorf("%s is your own file (no bffgen:runtime marker), but generated routes need bffgen's; rename it and run 'bffgen generate' again", conflict)
 		}
 	}
-	if protected := protectedGoEndpoints(config); len(protected) > 0 {
-		LogWarning("Go projects do not enforce \"requiresAuth\" or \"roles\" yet; these endpoints are NOT protected:")
-		for _, endpoint := range protected {
-			fmt.Printf("   - %s\n", endpoint)
-		}
-	}
 
 	// The routes in main.go use internal/upstream; create or upgrade it first
 	if write {
@@ -149,6 +144,7 @@ func generateGo() error {
 		fmt.Printf("📁 Updated files:\n")
 		fmt.Println("   - main.go (server and proxy routes)")
 		fmt.Println("   - internal/upstream (bffgen runtime: timeouts, retries, circuit breaker)")
+		fmt.Println("   - internal/bff (bffgen runtime: JWT auth and roles, rate limiting, request IDs)")
 		if newRoutes > 0 {
 			fmt.Printf("   - Added %d new routes\n", newRoutes)
 		}
@@ -206,10 +202,12 @@ func generateServerMainWithScaffolding(content string, generator *scaffolding.Ge
 
 // goRoute is one generated proxy route
 type goRoute struct {
-	ChiMethod string // Get, Post, ...
-	Pattern   string // exposed path in Chi form, e.g. /api/users/{id}
-	Method    string // backend method
-	Path      string // backend path, e.g. /users/{id}
+	ChiMethod string   // Get, Post, ...
+	Pattern   string   // exposed path in Chi form, e.g. /api/users/{id}
+	Method    string   // backend method
+	Path      string   // backend path, e.g. /users/{id}
+	Auth      bool     // requiresAuth, or roles given
+	Roles     []string // any one of them is required
 }
 
 // goBackend is one backend of a generated Go server, with its resolved settings
@@ -274,11 +272,17 @@ func goBackends(config *types.BFFConfig) ([]goBackend, error) {
 					return nil, fmt.Errorf("services.%s: path parameter %q in %s must be letters, digits and _", name, param, endpoint.ExposeAs)
 				}
 			}
+			roles, err := goEndpointRoles(endpoint.Roles)
+			if err != nil {
+				return nil, fmt.Errorf("services.%s: endpoint %s: %w", name, endpoint.ExposeAs, err)
+			}
 			route := goRoute{
 				ChiMethod: chiMethod(method),
 				Pattern:   colonParam.ReplaceAllString(exposeAs, "{$1}"),
 				Method:    method,
 				Path:      colonParam.ReplaceAllString(path, "{$1}"),
+				Auth:      endpoint.RequiresAuth || len(roles) > 0,
+				Roles:     roles,
 			}
 			// Chi panics at start-up on a pattern registered twice; parameter names don't matter
 			key := method + " " + colonParam.ReplaceAllString(exposeAs, ":")
@@ -370,19 +374,43 @@ func goModulePath(goModFile string) (string, error) {
 	return "", fmt.Errorf("%s has no module line", goModFile)
 }
 
-// protectedGoEndpoints lists the endpoints with requiresAuth or roles, which Go projects do not
-// enforce yet
-func protectedGoEndpoints(config *types.BFFConfig) []string {
-	var list []string
-	for name, service := range config.Services {
-		for _, endpoint := range service.Endpoints {
-			if endpoint.RequiresAuth || len(endpoint.Roles) > 0 {
-				list = append(list, fmt.Sprintf("%s %s (%s)", strings.ToUpper(endpoint.Method), endpoint.ExposeAs, name))
+// goEndpointRoles checks an endpoint's roles as for bffgen.config.json: role names that are not
+// empty and have no whitespace or commas (a roles claim may be one space/comma-separated string).
+// Duplicates are dropped; order is kept.
+func goEndpointRoles(list []string) ([]string, error) {
+	var roles []string
+	seen := map[string]bool{}
+	for _, role := range list {
+		if role == "" || strings.ContainsAny(role, " \t\r\n,") {
+			return nil, fmt.Errorf(`roles must be non-empty role names without spaces or commas, got %q`, role)
+		}
+		if !seen[role] {
+			seen[role] = true
+			roles = append(roles, role)
+		}
+	}
+	return roles, nil
+}
+
+// needsGoAuth reports whether any route requires a token
+func needsGoAuth(backends []goBackend) bool {
+	for _, backend := range backends {
+		for _, route := range backend.Routes {
+			if route.Auth {
+				return true
 			}
 		}
 	}
-	sort.Strings(list)
-	return list
+	return false
+}
+
+// goStringList renders strings as Go literals separated by ", "
+func goStringList(list []string) string {
+	quoted := make([]string, len(list))
+	for i, s := range list {
+		quoted[i] = strconv.Quote(s)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // generateServerContent renders main.go: a Chi server with a health check and one proxy route per
@@ -394,9 +422,23 @@ func generateServerContent(config *types.BFFConfig, modulePath string) (string, 
 		return "", err
 	}
 	port := 8080
-	if config != nil && config.Settings.Port > 0 {
-		port = config.Settings.Port
+	// Without settings.corsOrigins (projects before 3.16), any origin, without credentials, as before
+	corsOrigins := []string{"*"}
+	if config != nil {
+		if config.Settings.Port > 0 {
+			port = config.Settings.Port
+		}
+		if len(config.Settings.CORSOrigins) > 0 {
+			corsOrigins = config.Settings.CORSOrigins
+		}
 	}
+	for _, origin := range corsOrigins {
+		if origin != "*" && !strings.HasPrefix(origin, "http://") && !strings.HasPrefix(origin, "https://") {
+			return "", fmt.Errorf("settings.corsOrigins: %q must be \"*\" or start with http:// or https://", origin)
+		}
+	}
+	hasRoutes := len(backends) > 0
+	auth := needsGoAuth(backends)
 
 	var b strings.Builder
 	b.WriteString(`package main
@@ -407,14 +449,16 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 `)
-	if len(backends) > 0 {
-		fmt.Fprintf(&b, "\n\t%q\n", modulePath+"/internal/upstream")
+	if hasRoutes {
+		fmt.Fprintf(&b, "\n\t%q\n\t%q\n", modulePath+"/internal/bff", modulePath+"/internal/upstream")
 	}
 	b.WriteString(`)
 
@@ -422,33 +466,67 @@ func main() {
 	r := chi.NewRouter()
 
 	// Middleware
-	r.Use(middleware.Logger)
+`)
+	if hasRoutes {
+		b.WriteString("\tr.Use(bff.RequestID) // X-Request-ID: kept when well formed, else generated; returned and forwarded\n")
+	}
+	fmt.Fprintf(&b, `	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.GetHead) // HEAD requests are answered by the GET routes
+
+	// CORS: CORS_ORIGINS (comma-separated) overrides settings.corsOrigins of bff.config.yaml.
+	// Credentials (cookies) are allowed unless any origin is allowed ("*"), which browsers refuse.
+	corsOrigins := []string{%s}
+	if v := os.Getenv("CORS_ORIGINS"); v != "" {
+		corsOrigins = strings.Split(v, ",")
+		for i := range corsOrigins {
+			corsOrigins[i] = strings.TrimSpace(corsOrigins[i])
+		}
+	}
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"*"},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"*"},
-		ExposedHeaders:   []string{"Link"},
-		AllowCredentials: false,
+		AllowedOrigins:   corsOrigins,
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID"},
+		ExposedHeaders:   []string{"X-Request-ID"},
+		AllowCredentials: !slices.Contains(corsOrigins, "*"),
 		MaxAge:           300,
 	}))
 
-	// Health check endpoint
+	// Health check endpoint (not rate limited)
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprint(w, "BFF server is running!")
 	})
+`, goStringList(corsOrigins))
+	if hasRoutes {
+		if auth {
+			b.WriteString(`
+	// JWT auth for endpoints with requiresAuth or roles (internal/bff/auth.go): JWT_SECRET, and
+	// with ENVIRONMENT=production a missing or weak secret stops the server here
+	auth, err := bff.NewAuth()
+	if err != nil {
+		log.Fatal(err)
+	}
 `)
-	if len(backends) > 0 {
+		}
 		b.WriteString(`
+	// Rate limiting per client IP (internal/bff/ratelimit.go): RATE_LIMIT requests per
+	// RATE_LIMIT_WINDOW ms (default 100 per 15 minutes); RATE_LIMIT=0 turns it off
+	limit := bff.RateLimit(bff.RateLimitOptions{})
+
 	// Backends, from bff.config.yaml. Each can be overridden with environment variables
 	// (<NAME>_URL, <NAME>_TIMEOUT, <NAME>_RETRIES, ...; see internal/upstream/upstream.go).
 	param := upstream.PathParam(chi.URLParam)
 
+	r.Group(func(r chi.Router) {
+		r.Use(limit)
+
 `)
 	}
-	for _, backend := range backends {
+	for i, backend := range backends {
+		if i > 0 {
+			b.WriteString("\n")
+		}
 		fmt.Fprintf(&b, "\t%s := upstream.New(%q, upstream.Options{\n", backend.Var, backend.Name)
 		fmt.Fprintf(&b, "\t\tEnvKey: %q,\n", backend.EnvKey)
 		fmt.Fprintf(&b, "\t\tBaseURL: %q,\n", backend.BaseURL)
@@ -458,9 +536,15 @@ func main() {
 			backend.BreakerEnabled, backend.FailureThreshold, goDuration(backend.ResetTimeoutMs))
 		b.WriteString("\t})\n")
 		for _, route := range backend.Routes {
-			fmt.Fprintf(&b, "\tr.%s(%q, %s.Proxy(%q, %q, param))\n", route.ChiMethod, route.Pattern, backend.Var, route.Method, route.Path)
+			router := "r"
+			if route.Auth {
+				router = fmt.Sprintf("r.With(auth.Require(%s))", goStringList(route.Roles))
+			}
+			fmt.Fprintf(&b, "\t%s.%s(%q, %s.Proxy(%q, %q, param))\n", router, route.ChiMethod, route.Pattern, backend.Var, route.Method, route.Path)
 		}
-		b.WriteString("\n")
+	}
+	if hasRoutes {
+		b.WriteString("\t})\n")
 	}
 	fmt.Fprintf(&b, `
 	port := os.Getenv("PORT")

@@ -35,7 +35,15 @@
     "jsonwebtoken": "{{GetVersion "jsonwebtoken"}}",
     "pino": "{{GetVersion "pino"}}",
     "pino-pretty": "{{GetVersion "pino-pretty"}}",
-    "dotenv": "{{GetVersion "dotenv"}}"
+    "dotenv": "{{GetVersion "dotenv"}}",
+    "prom-client": "{{GetVersion "prom-client"}}"{{if .Tracing}},{{end}}
+{{- if .Tracing}}
+    "@opentelemetry/api": "{{GetVersion "@opentelemetry/api"}}",
+    "@opentelemetry/sdk-node": "{{GetVersion "@opentelemetry/sdk-node"}}",
+    "@opentelemetry/exporter-trace-otlp-http": "{{GetVersion "@opentelemetry/exporter-trace-otlp-http"}}",
+    "@opentelemetry/instrumentation-http": "{{GetVersion "@opentelemetry/instrumentation-http"}}",
+    "@fastify/otel": "{{GetVersion "@fastify/otel"}}"
+{{- end}}
   },
   "optionalDependencies": {
     "redis": "{{GetVersion "redis"}}"

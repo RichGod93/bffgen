@@ -43,7 +43,7 @@ go 1.25.0
 require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/cors v1.2.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	gopkg.in/yaml.v3 v3.0.1
 )`
 	case "echo":
@@ -55,7 +55,7 @@ require (
 	github.com/go-chi/chi/v5 v5.5.0 // the generated server is Chi for every framework (for now)
 	github.com/go-chi/cors v1.2.2
 	github.com/labstack/echo/v4 v4.16.0
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	gopkg.in/yaml.v3 v3.0.1
 )`
 	case "fiber":
@@ -67,7 +67,7 @@ require (
 	github.com/go-chi/chi/v5 v5.5.0 // the generated server is Chi for every framework (for now)
 	github.com/go-chi/cors v1.2.2
 	github.com/gofiber/fiber/v2 v2.52.15
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	gopkg.in/yaml.v3 v3.0.1
 )`
 	default:
@@ -78,8 +78,8 @@ require (
 // createGoMainFile writes main.go: the same Chi server that bffgen generate writes (no routes yet),
 // between bffgen markers so generate can update it. Echo and Fiber are not generated yet; those
 // projects get the Chi server too.
-func createGoMainFile(projectName, framework, corsConfig string) error {
-	server, err := generateServerContent(&types.BFFConfig{}, projectName)
+func createGoMainFile(projectName, framework string, corsOrigins []string) error {
+	server, err := generateServerContent(&types.BFFConfig{Settings: types.Settings{CORSOrigins: corsOrigins}}, projectName)
 	if err != nil {
 		return err
 	}

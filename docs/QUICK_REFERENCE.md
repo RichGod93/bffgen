@@ -81,6 +81,9 @@ bffgen doctor
 --skip-tests        Don't generate test files
 --skip-docs         Don't generate API docs
 
+# Observability (v3.16; metrics are always on, see docs/OBSERVABILITY.md)
+--tracing           OpenTelemetry tracing (Node.js, FastAPI), active once OTEL_EXPORTER_OTLP_ENDPOINT is set
+
 # Infrastructure (v2.0)
 --include-ci        Generate GitHub Actions workflow
 --include-docker    Generate Dockerfile and .dockerignore
@@ -159,6 +162,7 @@ my-bff/
 my-bff/
 ├── main.go                # Chi server and proxy routes (bffgen generate updates it)
 ├── internal/upstream/     # bffgen runtime: timeouts, retries, circuit breaker
+├── internal/bff/          # bffgen runtime: JWT auth and roles, rate limiting, request IDs
 ├── go.mod
 └── bff.config.yaml
 ```
@@ -252,6 +256,11 @@ USERS_TIMEOUT=2000                     # per-attempt timeout in ms
 USERS_RETRIES=1                        # extra attempts for GET/HEAD/OPTIONS
 USERS_CIRCUIT_FAILURE_THRESHOLD=3      # consecutive failures that open the circuit
 USERS_CIRCUIT_RESET_TIMEOUT=5000       # ms before a trial request
+CORS_ORIGINS=https://app.example.com   # comma-separated (default: settings.corsOrigins)
+JWT_SECRET=...                         # HS256 key; ENVIRONMENT=production requires 32+ characters
+JWT_ROLES_CLAIM=realm_access.roles     # claim with the roles (default: roles, else role)
+RATE_LIMIT=100                         # requests per client and window; 0 turns it off
+RATE_LIMIT_WINDOW=900000               # window in ms
 ```
 
 ## NPM Scripts (Node.js)

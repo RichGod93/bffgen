@@ -5,6 +5,80 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.16.0] - 2026-12-24
+
+### Added
+- Prometheus metrics in generated Express, Fastify, Apollo and FastAPI BFFs, served on a port of
+  their own (`METRICS_PORT`, default 9464; never the public port). Request latency per route template
+  (`http_server_request_duration_seconds`) and per backend attempt
+  (`http_client_request_duration_seconds`), named after the OpenTelemetry HTTP semantic conventions;
+  backend calls by outcome (`bffgen_upstream_requests_total`: `ok`, `client_error`,
+  `UPSTREAM_TIMEOUT`, `UPSTREAM_UNAVAILABLE`, `UPSTREAM_ERROR`, `CIRCUIT_OPEN`); circuit breaker state
+  (`bffgen_circuit_breaker_state`); aggregate results (`bffgen_aggregate_responses_total`:
+  `complete`, `partial`, `failed`; Apollo labels them with the GraphQL field); process and runtime
+  metrics. `METRICS_ENABLED=false` turns them off; `METRICS_HOST` and `METRICS_PATH` are settable.
+  New runtime file `src/utils/metrics.js` (prom-client 15.1.3) or `utils/metrics.py`
+  (prometheus-client). See `docs/OBSERVABILITY.md`.
+- OpenTelemetry tracing with `bffgen init --tracing` (Node.js and FastAPI): a tracing file of the
+  user's (`src/tracing.js`, required first in `src/index.js`; `tracing.py`, set up from `main.py`)
+  with the HTTP, Express or Fastify (`@fastify/otel`), FastAPI and httpx instrumentations and an
+  OTLP/HTTP exporter. Active once `OTEL_EXPORTER_OTLP_ENDPOINT` is set; one client span per backend
+  attempt with `bff.backend` and `bff.attempt`; buffered spans are sent on shutdown; health checks are
+  not traced. Refused for Go.
+- Go (experimental): JWT auth, roles, rate limiting and request IDs. `bffgen generate` writes
+  `internal/bff`, a new runtime package (golang-jwt v5.4.0, which `init` pins in `go.mod`), and the
+  routes in `main.go` use it:
+  - `requiresAuth` needs an HS256 token signed with `JWT_SECRET` (Bearer header or `access_token`
+    cookie), answered as in the Node.js targets: 401 `UNAUTHENTICATED` / `TOKEN_EXPIRED` /
+    `INVALID_TOKEN` with `WWW-Authenticate`. `roles` (which imply `requiresAuth`) answer 403
+    `INSUFFICIENT_ROLE` without one of them; `JWT_ROLES_CLAIM` names another claim.
+  - With `ENVIRONMENT=production` the server refuses to start with a missing, placeholder or short
+    (under 32 characters) `JWT_SECRET`; elsewhere an unset secret is random per process, with a warning.
+  - Every route except `/health` is rate limited per client IP: `RATE_LIMIT` requests (default 100)
+    per `RATE_LIMIT_WINDOW` ms (default 15 minutes), `RateLimit-*` headers, 429 `RATE_LIMITED` with
+    `Retry-After`; `RATE_LIMIT=0` turns it off.
+  - `X-Request-ID` is kept when well formed, otherwise generated, returned and forwarded to backends,
+    with `traceparent` and `tracestate` (`internal/upstream` runtime 2).
+  - CORS uses the origins `init` asks for, stored as `settings.corsOrigins` in `bff.config.yaml`
+    (`CORS_ORIGINS` overrides them; without the key, any origin as before). Credentials are allowed
+    unless the origin `*` is.
+  The Go e2e suite now runs the auth, RBAC and request-ID checks of `checks.js`, the production
+  secret checks and the rate-limit check. Design: `docs/design/GO_AUTH_G2.md`.
+- Checked end to end in CI: `test/e2e/metrics-checks.js` scrapes every generated Node.js and FastAPI
+  project after the HTTP and fault-tolerance checks; `test/e2e/tracing.js` runs projects created with
+  `--tracing` against an OTLP receiver (new CI jobs for Express, Fastify, Apollo and FastAPI).
+
+### Changed
+- Generated routes forward the W3C trace headers `traceparent` and `tracestate` to backends, with or
+  without tracing, so a trace started before the BFF reaches the backends.
+- Runtime files updated by `bffgen generate` (the previous copies are kept as `.bak`): Node.js
+  `upstream.js` 5, `httpClient.js` 3, `circuit-breaker.js` 2, `graphql.js` 2; Python `upstream.py` 4,
+  `http_client.py` 2, `circuit_breaker.py` 2. `generate` adds the metrics runtime file and prints how
+  to turn metrics on in an existing project (install the client library, two lines in `src/index.js`
+  or `main.py`); it stops before writing anything if a file of the user's is at that path.
+- New projects' `bffgen.config.json` no longer has `features.monitoring`, which nothing read.
+- Go: `generate` and `convert` no longer warn that `requiresAuth` and `roles` are not enforced, since they
+  are. Role names are checked as in `bffgen.config.json` (no empty names, spaces or commas).
+
+### Fixed
+- Fastify: rate limiting did not count requests that the routes' `authenticate` hook rejected (401),
+  so floods and token guessing without a valid token were never limited, and it did limit `/health`,
+  `/ready` and `/live`, so a probe could get 429. The limit is now checked in an application-wide
+  `onRequest` hook (before the routes' hooks) and skips the health checks. Existing projects: in
+  `src/index.js`, register `@fastify/rate-limit` with `global: false` and add the hook as in a new
+  project.
+- FastAPI: nothing was rate limited (the slowapi `Limiter` had no limits and no middleware), and
+  `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_ENABLED` were ignored. slowapi's middleware cannot be used
+  instead: it finds no routes included with `include_router` in current FastAPI (0.168), so it would
+  limit nothing either. New projects get `utils/rate_limit.py` (runtime file, pure ASGI, no
+  dependency) instead of slowapi, which they no longer install: `RATE_LIMIT_PER_MINUTE` per client per
+  minute on every route except `/health` and `/ready`, counted before routing (401s count), with
+  429, `Retry-After` and the same `RateLimit-*` headers as Express. Existing projects: `bffgen
+  generate` adds `utils/rate_limit.py`; replace the slowapi lines in `main.py` with the
+  `app.add_middleware(RateLimitMiddleware, ...)` call of a new project.
+- `test/e2e/run.sh` checks rate limiting for every target: a limit of 3, the fourth request without a
+  token gets 429 with `Retry-After`, and the health check still answers.
+
 ## [3.15.0] - 2026-12-24
 
 ### Added

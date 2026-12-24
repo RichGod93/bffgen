@@ -449,6 +449,7 @@ func generateApollo(config map[string]interface{}) error {
 		}
 	}
 	printRuntimeActions(runtimeActions, write)
+	printNodeMetricsHint(".", runtimeActions, write)
 
 	resolvers := files[graphqlResolversGeneratedFile]
 	fields := strings.Count(resolvers, "endpointResolver(") + strings.Count(resolvers, "aggregateResolver(")

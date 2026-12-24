@@ -82,7 +82,7 @@ uvicorn main:app --reload
 | OpenAPI Docs | ✅ | Auto-generated interactive docs |
 | CORS Support | ✅ | Configurable CORS middleware |
 | JWT Auth | ✅ | JWT authentication middleware |
-| Rate Limiting | ✅ | Request rate limiting (slowapi) |
+| Rate Limiting | ✅ | Per client IP (`utils/rate_limit.py`): `RATE_LIMIT_PER_MINUTE` (default 60) on every route except `/health` and `/ready`, 401s included; 429 with `Retry-After` and `RateLimit-*` headers; `RATE_LIMIT_ENABLED=false` turns it off (since 3.16; before, nothing was limited) |
 | Logging | ✅ | Structured logging middleware |
 
 ### Advanced Features
@@ -279,8 +279,8 @@ They behave the same as generated Express and Fastify routes
 (see [Generated Node.js Routes](NODEJS_ROUTES.md) for details):
 
 - **Forwarding:** path parameters are substituted and URL-encoded, and the query string is passed
-  on as received. `authorization`, `accept`, `accept-language`, conditional headers and
-  `x-request-id` are forwarded; cookies are not. Request bodies are forwarded for every method
+  on as received. `authorization`, `accept`, `accept-language`, conditional headers,
+  `x-request-id`, `traceparent` and `tracestate` are forwarded; cookies are not. Request bodies are forwarded for every method
   except `GET` and `HEAD`.
 - **Backend responses below 500** are passed back unchanged, with their `content-type`,
   `cache-control`, `etag`, `last-modified` and `location` headers.

@@ -1,13 +1,17 @@
 """
 Behavioural tests for the Python runtime that generated FastAPI routes use
-(utils/upstream.py, services/http_client.py, utils/circuit_breaker.py, utils/authorize.py).
+(utils/upstream.py, services/http_client.py, utils/circuit_breaker.py, utils/authorize.py,
+utils/metrics.py, its tests need prometheus-client and are skipped without it; utils/rate_limit.py).
 Run by TestPythonRuntime: python python_runtime_test.py <project-dir>
 """
 
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -25,6 +29,10 @@ from fastapi import Depends  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from middleware.auth import require_authentication  # noqa: E402
 from utils.authorize import has_any_role, require_roles, user_roles  # noqa: E402
+from utils import metrics  # noqa: E402
+from utils.rate_limit import RateLimitMiddleware, client_key  # noqa: E402
+
+PROJECT_DIR = sys.path[0]
 
 
 class Backend:
@@ -438,6 +446,278 @@ class AuthorizeTest(unittest.TestCase):
         r = client.get("/admin")
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json(), {"detail": "Insufficient role"})
+
+
+def sample(name, **labels):
+    return metrics.registry.get_sample_value(name, {k: str(v) for k, v in labels.items()})
+
+
+def closed_port():
+    probe = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    port = probe.server_address[1]
+    probe.server_close()
+    return port
+
+
+@unittest.skipUnless(metrics.ENABLED, "prometheus-client not installed")
+class MetricsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_calls_are_counted_and_attempts_timed(self):
+        backend = Backend(lambda c: {
+            "/ok": json_response(200, {"ok": True}),
+            "/missing": json_response(404, {"error": "missing"}),
+            "/boom": json_response(500, {"error": "boom"}),
+        }[c["url"]])
+        try:
+            up = upstream_for(backend.url, retries=2)
+            name = up.name
+            self.assertEqual((await up.send("/ok", "GET", {}, None)).status_code, 200)
+            self.assertEqual((await up.send("/missing", "GET", {}, None)).status_code, 404)
+            with self.assertRaises(UpstreamError):
+                await up.send("/boom", "GET", {}, None)
+            with self.assertRaises(HttpError):
+                await up.request("GET", "/missing")
+        finally:
+            backend.close()
+
+        self.assertEqual(sample("bffgen_upstream_requests_total", bff_backend=name, outcome="ok"), 1)
+        self.assertEqual(sample("bffgen_upstream_requests_total", bff_backend=name, outcome="client_error"), 2)
+        self.assertEqual(sample("bffgen_upstream_requests_total", bff_backend=name, outcome="UPSTREAM_ERROR"), 1)
+        attempt = dict(bff_backend=name, http_request_method="GET")
+        self.assertEqual(sample("http_client_request_duration_seconds_count", **attempt,
+                                http_response_status_code=200, error_type=""), 1)
+        self.assertGreater(sample("http_client_request_duration_seconds_sum", **attempt,
+                                  http_response_status_code=200, error_type=""), 0)
+        # three attempts of the retried 5xx call, one sample each
+        self.assertEqual(sample("http_client_request_duration_seconds_count", **attempt,
+                                http_response_status_code=500, error_type="UPSTREAM_ERROR"), 3)
+        self.assertEqual(sample("bffgen_circuit_breaker_state", bff_backend=name, state="closed"), 1)
+
+    async def test_timeouts_and_an_open_circuit(self):
+        slow = Backend(lambda c: None)
+        try:
+            up = upstream_for(slow.url, timeout=50, retries=0)
+            with self.assertRaises(UpstreamError):
+                await up.send("/slow", "GET", {}, None)
+        finally:
+            slow.close()
+        self.assertEqual(sample("http_client_request_duration_seconds_count", bff_backend=up.name, http_request_method="GET",
+                                http_response_status_code="", error_type="UPSTREAM_TIMEOUT"), 1)
+        self.assertEqual(sample("bffgen_upstream_requests_total", bff_backend=up.name, outcome="UPSTREAM_TIMEOUT"), 1)
+
+        down = upstream_for(f"http://127.0.0.1:{closed_port()}", retries=0,
+                            circuit_breaker={"failureThreshold": 2, "resetTimeout": 60000})
+        for _ in range(2):
+            with self.assertRaises(UpstreamError):
+                await down.send("/x", "GET", {}, None)
+        with self.assertRaises(CircuitOpenError):
+            await down.send("/x", "GET", {}, None)
+        self.assertEqual(sample("bffgen_upstream_requests_total", bff_backend=down.name, outcome="UPSTREAM_UNAVAILABLE"), 2)
+        self.assertEqual(sample("bffgen_upstream_requests_total", bff_backend=down.name, outcome="CIRCUIT_OPEN"), 1)
+        self.assertEqual(sample("bffgen_circuit_breaker_state", bff_backend=down.name, state="open"), 1)
+        self.assertEqual(sample("bffgen_circuit_breaker_state", bff_backend=down.name, state="closed"), 0)
+        self.assertEqual(sample("http_client_request_duration_seconds_count", bff_backend=down.name, http_request_method="GET",
+                                http_response_status_code="", error_type="UPSTREAM_UNAVAILABLE"), 2)
+
+        plain = upstream_for("http://127.0.0.1:1", circuit_breaker={"enabled": False})
+        self.assertIsNone(sample("bffgen_circuit_breaker_state", bff_backend=plain.name, state="closed"))
+
+    async def test_server_requests_by_route_template_and_aggregates_by_result(self):
+        backend = Backend(lambda c: json_response(500, {}) if c["url"] == "/boom" else json_response(200, {"ok": True}))
+        try:
+            a = upstream_for(backend.url, retries=0)
+            b = upstream_for(backend.url, retries=0)
+            app = FastAPI()
+
+            @app.get("/api/items/{item_id}")
+            async def item(item_id: str):
+                return {"id": item_id}
+
+            @app.get("/api/dash/{id}")
+            async def dash(request: Request, fail: str = ""):
+                return await aggregate(request, [
+                    Source("a", a, "/a/{id}", required=True),
+                    Source("b", b, "/boom" if fail else "/b/{id}", required=fail == "required"),
+                ])
+
+            app.add_middleware(metrics.MetricsMiddleware)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bff") as bff:
+                self.assertEqual((await bff.get("/api/items/42")).status_code, 200)
+                self.assertEqual((await bff.get("/api/items/43")).status_code, 200)
+                self.assertEqual((await bff.get("/nowhere")).status_code, 404)
+                self.assertEqual((await bff.request("PURGE", "/api/items/1")).status_code, 405)
+                self.assertEqual((await bff.get("/api/dash/1")).status_code, 200)
+                self.assertEqual((await bff.get("/api/dash/1?fail=optional")).status_code, 200)
+                self.assertEqual((await bff.get("/api/dash/1?fail=required")).status_code, 502)
+        finally:
+            backend.close()
+
+        def server(route, status, method="GET"):
+            return sample("http_server_request_duration_seconds_count", http_request_method=method,
+                          http_route=route, http_response_status_code=status)
+
+        self.assertEqual(server("/api/items/{item_id}", 200), 2)
+        self.assertEqual(server("", 404), 1)
+        self.assertEqual(server("/api/items/{item_id}", 405, method="_OTHER"), 1)
+        self.assertEqual(server("/api/dash/{id}", 502), 1)
+        self.assertNotIn(b"/api/items/42", metrics.client.generate_latest(metrics.registry))
+        for result in ("complete", "partial", "failed"):
+            self.assertEqual(sample("bffgen_aggregate_responses_total", aggregate="/api/dash/{id}", result=result), 1)
+
+    def test_start_server_serves_the_registry_on_its_own_port(self):
+        os.environ["METRICS_PORT"] = "0"
+        os.environ["METRICS_HOST"] = "127.0.0.1"
+        try:
+            server = metrics.start_server()
+        finally:
+            del os.environ["METRICS_PORT"], os.environ["METRICS_HOST"]
+        self.assertIsNotNone(server)
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}"
+            r = httpx.get(f"{url}/metrics")
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(r.headers["content-type"].startswith("text/plain; version=0.0.4"))
+            self.assertIn("# TYPE http_server_request_duration_seconds histogram", r.text)
+            self.assertIn("# TYPE bffgen_upstream_requests_total counter", r.text)
+            if sys.platform.startswith("linux"):  # ProcessCollector reads /proc
+                self.assertIn("process_cpu_seconds_total", r.text)
+            self.assertIn("python_info", r.text)
+            openmetrics = httpx.get(f"{url}/metrics", headers={"accept": "application/openmetrics-text; version=1.0.0"})
+            self.assertTrue(openmetrics.headers["content-type"].startswith("application/openmetrics-text"))
+            self.assertTrue(openmetrics.text.endswith("# EOF\n"))
+            self.assertEqual(httpx.get(f"{url}/").status_code, 404)
+            self.assertEqual(httpx.head(f"{url}/metrics").status_code, 200)
+        finally:
+            metrics.stop_server(server)
+
+        # A port in use is logged and leaves the app running
+        busy = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+        os.environ["METRICS_PORT"] = str(busy.server_address[1])
+        os.environ["METRICS_HOST"] = "127.0.0.1"
+        try:
+            with self.assertLogs("utils.metrics", "ERROR"):
+                self.assertIsNone(metrics.start_server())
+        finally:
+            del os.environ["METRICS_PORT"], os.environ["METRICS_HOST"]
+            busy.server_close()
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def limited_app(clock, **options):
+    app = FastAPI()
+
+    @app.get("/health")
+    async def health():
+        return {"ok": True}
+
+    @app.get("/api/private")
+    async def private():
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=401, detail="no token")
+
+    @app.get("/api/x")
+    async def x():
+        return {"ok": True}
+
+    app.add_middleware(RateLimitMiddleware, clock=clock, **options)
+    return app
+
+
+class RateLimitTest(unittest.TestCase):
+    def test_limit_headers_and_window(self):
+        clock = Clock()
+        client = TestClient(limited_app(clock, limit=2, window=60))
+        first = client.get("/api/x")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.headers["ratelimit-policy"], "2;w=60")
+        self.assertEqual(first.headers["ratelimit-limit"], "2")
+        self.assertEqual(first.headers["ratelimit-remaining"], "1")
+        self.assertEqual(first.headers["ratelimit-reset"], "60")
+        clock.now += 20
+        # a 401 counts as a request
+        self.assertEqual(client.get("/api/private").status_code, 401)
+        over = client.get("/api/x")
+        self.assertEqual(over.status_code, 429)
+        self.assertEqual(over.headers["retry-after"], "40")
+        self.assertEqual(over.headers["ratelimit-remaining"], "0")
+        self.assertEqual(over.json()["code"], "RATE_LIMITED")
+        self.assertEqual(client.get("/health").status_code, 200)
+        self.assertNotIn("ratelimit-limit", client.get("/health").headers)
+        clock.now += 40
+        again = client.get("/api/x")
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.headers["ratelimit-remaining"], "1")
+
+    def test_disabled(self):
+        for options in ({"limit": 1, "enabled": False}, {"limit": 0}):
+            client = TestClient(limited_app(Clock(), **options))
+            for _ in range(3):
+                response = client.get("/api/x")
+                self.assertEqual(response.status_code, 200, options)
+                self.assertNotIn("ratelimit-limit", response.headers)
+
+    def test_clients_and_keys(self):
+        for host, want in {
+            "192.0.2.1": "192.0.2.1",
+            "::ffff:192.0.2.1": "192.0.2.1",
+            "2001:db8:aa:bb01::1": "2001:db8:aa:bb00::/56",
+            "fe80::1%eth0": "fe80::/56",
+            "testclient": "testclient",
+        }.items():
+            self.assertEqual(client_key({"client": (host, 1)}), want, host)
+        self.assertEqual(client_key({}), "")
+
+        clock = Clock()
+        middleware = RateLimitMiddleware(None, limit=1, window=60, clock=clock)
+        self.assertEqual(middleware.hit("a")[0], 1)
+        self.assertEqual(middleware.hit("b")[0], 1)
+        self.assertEqual(middleware.hit("a")[0], 2)
+        clock.now += 61
+        middleware.hit("c")
+        self.assertEqual(set(middleware.clients), {"c"}, "ended windows are dropped")
+
+
+class MetricsOffTest(unittest.TestCase):
+    def run_python(self, code, cwd, env=None):
+        out = subprocess.run([sys.executable, "-I", "-c", code], cwd=cwd, env={**os.environ, **(env or {})},
+                             capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    def test_metrics_enabled_false(self):
+        code = f"""
+import json, sys
+sys.path.insert(0, {PROJECT_DIR!r})
+from utils import metrics
+print(json.dumps({{"enabled": metrics.ENABLED, "server": metrics.start_server()}}))
+"""
+        self.assertEqual(self.run_python(code, PROJECT_DIR, {"METRICS_ENABLED": "false"}), {"enabled": False, "server": None})
+
+    def test_without_prometheus_client_everything_is_a_no_op(self):
+        code = f"""
+import asyncio, json, sys
+sys.modules["prometheus_client"] = None  # import fails as if it were not installed
+sys.path.insert(0, {PROJECT_DIR!r})
+from utils import metrics
+calls = []
+async def app(scope, receive, send):
+    calls.append(scope["type"])
+asyncio.run(metrics.MetricsMiddleware(app)({{"type": "http"}}, None, None))
+metrics.record_attempt("b", "GET", 200, "", 0.0)
+metrics.record_call("b", "ok")
+metrics.record_breaker_state("b", "OPEN")
+metrics.record_aggregate({{}}, "complete")
+print(json.dumps({{"enabled": metrics.ENABLED, "registry": metrics.registry, "calls": calls, "server": metrics.start_server()}}))
+"""
+        with tempfile.TemporaryDirectory() as cwd:
+            self.assertEqual(self.run_python(code, cwd),
+                             {"enabled": False, "registry": None, "calls": ["http"], "server": None})
 
 
 if __name__ == "__main__":

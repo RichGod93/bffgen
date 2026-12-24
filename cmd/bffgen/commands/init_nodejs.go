@@ -61,6 +61,7 @@ func createExpressProject(projectName string, backendServs []types.BackendServic
 		// GraphQL projects describe themselves through introspection, not docs/openapi.json
 		APIDocs: !opts.SkipDocs && !graphql,
 		GraphQL: graphql,
+		Tracing: opts.Tracing,
 	}
 	if graphql {
 		data.BackendRoutes = "// (none: this project serves its backends through GraphQL, see src/graphql/)"
@@ -117,6 +118,9 @@ func createExpressProject(projectName string, backendServs []types.BackendServic
 
 	// Write files to src/
 	if err := os.WriteFile(filepath.Join(projectName, "src", "index.js"), []byte(indexContent), utils.ProjectFilePerm); err != nil {
+		return err
+	}
+	if err := writeNodeTracingFile(projectName, loader, data); err != nil {
 		return err
 	}
 
@@ -230,6 +234,7 @@ func createNodeFastifyMainFileWithOptions(projectName string, backendServs []typ
 		PM:                 opts.nodePM(),
 		NodeEngines:        nodeSetting("node_version", "^22.20.0 || >=24"),
 		APIDocs:            !opts.SkipDocs,
+		Tracing:            opts.Tracing,
 	}
 
 	versions, err := templates.LoadVersions(data.Runtime)
@@ -271,6 +276,9 @@ func createNodeFastifyMainFileWithOptions(projectName string, backendServs []typ
 
 	// Write files to src/
 	if err := os.WriteFile(filepath.Join(projectName, "src", "index.js"), []byte(indexContent), utils.ProjectFilePerm); err != nil {
+		return err
+	}
+	if err := writeNodeTracingFile(projectName, loader, data); err != nil {
 		return err
 	}
 
@@ -633,4 +641,20 @@ func createAdditionalMiddleware(projectName string, langType scaffolding.Languag
 	}
 
 	return nil
+}
+
+// writeNodeTracingFile writes src/tracing.js for projects created with --tracing
+func writeNodeTracingFile(projectName string, loader *templates.TemplateLoader, data *templates.TemplateData) error {
+	if !data.Tracing {
+		return nil
+	}
+	framework := data.Framework
+	if framework == "apollo" {
+		framework = "express"
+	}
+	content, err := loader.RenderTemplate(framework, "tracing.js.tmpl", &templates.TemplateData{ProjectName: data.ProjectName, Framework: framework})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(projectName, "src", "tracing.js"), []byte(content), utils.ProjectFilePerm)
 }

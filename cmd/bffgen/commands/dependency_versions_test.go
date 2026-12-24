@@ -68,7 +68,7 @@ func TestNodeInit_PackageJsonUsesManifestVersions(t *testing.T) {
 }
 
 func TestRenderRequirementsTxt_UsesManifestVersions(t *testing.T) {
-	content, err := renderRequirementsTxt()
+	content, err := renderRequirementsTxt(false)
 	if err != nil {
 		t.Fatalf("render failed: %v", err)
 	}

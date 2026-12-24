@@ -1,6 +1,6 @@
 /**
  * Circuit Breaker Utility
- * Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as circuit-breaker.js.bak.
  *
  * Stops calling a backend that keeps failing, so requests fail fast instead of piling up.
@@ -32,12 +32,15 @@ class CircuitBreaker {
    * @param {number} options.failureThreshold - Consecutive failures that open the circuit (default 5)
    * @param {number} options.resetTimeout - Time in ms the circuit stays open (default 30000)
    * @param {Function} options.isFailure - (error) => boolean, whether an error counts as a failure
+   * @param {Function} options.onStateChange - (state) => void, called with CLOSED, OPEN or HALF_OPEN
+   *   whenever the state changes
    */
   constructor(options = {}) {
     this.name = options.name || 'backend';
     this.failureThreshold = options.failureThreshold || 5;
     this.resetTimeout = options.resetTimeout || 30000;
     this.isFailure = options.isFailure || defaultIsFailure;
+    this.onStateChange = options.onStateChange || (() => {});
 
     this.state = 'CLOSED';
     this.failures = 0;
@@ -96,7 +99,7 @@ class CircuitBreaker {
       if (Date.now() < this.nextAttempt) {
         return false;
       }
-      this.state = 'HALF_OPEN';
+      this.setState('HALF_OPEN');
       logger.info(`Circuit breaker for ${this.name} HALF_OPEN, sending a trial request`);
     }
     if (this.trialInFlight) {
@@ -112,7 +115,7 @@ class CircuitBreaker {
     this.stats.total++;
 
     if (this.state === 'HALF_OPEN') {
-      this.state = 'CLOSED';
+      this.setState('CLOSED');
       logger.info(`Circuit breaker for ${this.name} CLOSED after successful trial`);
     }
   }
@@ -129,8 +132,15 @@ class CircuitBreaker {
   }
 
   open() {
-    this.state = 'OPEN';
+    this.setState('OPEN');
     this.nextAttempt = Date.now() + this.resetTimeout;
+  }
+
+  setState(state) {
+    if (this.state !== state) {
+      this.state = state;
+      this.onStateChange(state);
+    }
   }
 
   /**
@@ -151,7 +161,7 @@ class CircuitBreaker {
    * Reset circuit breaker to initial state
    */
   reset() {
-    this.state = 'CLOSED';
+    this.setState('CLOSED');
     this.failures = 0;
     this.nextAttempt = 0;
     this.trialInFlight = false;

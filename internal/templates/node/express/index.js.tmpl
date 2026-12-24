@@ -1,4 +1,8 @@
 // Generated Express.js BFF server for {{.ProjectName}}{{if .GraphQL}} (GraphQL API at /graphql){{end}}
+{{- if .Tracing}}
+// OpenTelemetry tracing must start before http and express are loaded (src/tracing.js)
+const { shutdownTracing } = require('./tracing');
+{{- end}}
 require('dotenv').config({ quiet: true });
 const { randomUUID } = require('crypto');
 const { isIPv4 } = require('net');
@@ -11,6 +15,8 @@ const { body, validationResult } = require('express-validator');
 // Requiring auth.js checks JWT_SECRET: in production the server won't start without a real one
 const { authenticate, signToken, demoLoginEnabled } = require('./middleware/auth');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+// Prometheus metrics, served on METRICS_PORT (9464) rather than the public port (src/utils/metrics.js)
+const metrics = require('./utils/metrics');
 {{- if .APIDocs}}
 const { setupSwagger } = require('./config/swagger-setup');
 {{- end}}
@@ -20,6 +26,9 @@ const { graphqlHandler, stopGraphQL } = require('./graphql/server');
 
 const app = express();
 const PORT = process.env.PORT || 8080;
+
+// Request duration per route template, recorded for every response (first, so it times the rest)
+app.use(metrics.expressMiddleware());
 
 // Request ID: a well-formed incoming X-Request-ID is kept, otherwise a UUID is generated.
 // It is returned in the response and forwarded to backends (src/utils/upstream.js).
@@ -222,14 +231,20 @@ if (require.main === module) {
     console.log('📋 Health check: http://localhost:' + PORT + '/health');
     console.log('🌍 Environment: ' + (process.env.NODE_ENV || 'development'));
   });
+  const metricsServer = metrics.startServer();
 
   // Graceful shutdown
   process.on('SIGTERM', () => {
     console.log('SIGTERM signal received: closing HTTP server');
+    metricsServer?.close();
     server.close(() => {
       console.log('HTTP server closed');
-{{- if .GraphQL}}
+{{- if and .GraphQL .Tracing}}
+      Promise.allSettled([stopGraphQL(), shutdownTracing()]).finally(() => process.exit(0));
+{{- else if .GraphQL}}
       stopGraphQL().finally(() => process.exit(0));
+{{- else if .Tracing}}
+      shutdownTracing().finally(() => process.exit(0));
 {{- else}}
       process.exit(0);
 {{- end}}

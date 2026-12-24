@@ -16,7 +16,7 @@ import (
 func TestGoRuntimeTemplates(t *testing.T) {
 	for _, f := range goRuntimeFiles {
 		name := f.template
-		data, err := templates.TemplateFS.ReadFile("go/upstream/" + name)
+		data, err := templates.TemplateFS.ReadFile("go/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -29,8 +29,9 @@ func TestGoRuntimeTemplates(t *testing.T) {
 	}
 }
 
-// TestGoRuntime runs testdata/go_runtime against the Go runtime (internal/upstream) in a
-// temporary module, with the race detector when cgo is available.
+// TestGoRuntime runs testdata/go_runtime/<package> against the Go runtime (internal/upstream and
+// internal/bff) in a temporary module, with the race detector when cgo is available. It needs the
+// modules in goRuntimeRequires (module cache or proxy).
 func TestGoRuntime(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a separate module")
@@ -43,23 +44,26 @@ func TestGoRuntime(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+		target := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// the go version generated projects declare (init_go.go)
-	write("go.mod", []byte("module example.com/upstream\n\ngo 1.25.0\n"))
-	var runtimeNames []string
+	write("go.mod", []byte("module example.com/bff\n\ngo 1.25.0\n\nrequire (\n\t"+strings.Join(goRuntimeRequires, "\n\t")+"\n)\n"))
+	var runtimePaths []string
 	for _, f := range goRuntimeFiles {
-		data, err := templates.TemplateFS.ReadFile("go/upstream/" + f.template)
+		data, err := templates.TemplateFS.ReadFile("go/" + f.template)
 		if err != nil {
 			t.Fatal(err)
 		}
-		name := filepath.Base(f.path)
-		runtimeNames = append(runtimeNames, name)
-		write(name, data)
+		runtimePaths = append(runtimePaths, f.path)
+		write(f.path, data)
 	}
-	tests, err := fs.Glob(os.DirFS("testdata/go_runtime"), "*_test.go")
+	tests, err := fs.Glob(os.DirFS("testdata/go_runtime"), "*/*_test.go")
 	if err != nil || len(tests) == 0 {
 		t.Fatalf("no tests in testdata/go_runtime: %v", err)
 	}
@@ -68,7 +72,7 @@ func TestGoRuntime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		write(name, data)
+		write(filepath.Join("internal", name), data)
 	}
 
 	run := func(args ...string) {
@@ -80,15 +84,29 @@ func TestGoRuntime(t *testing.T) {
 			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
-	cmd := exec.Command(filepath.Join(filepath.Dir(goBin), "gofmt"), append([]string{"-l"}, runtimeNames...)...)
+	cmd := exec.Command(filepath.Join(filepath.Dir(goBin), "gofmt"), append([]string{"-l"}, runtimePaths...)...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err == nil && len(bytes.TrimSpace(out)) > 0 {
 		t.Errorf("runtime files not gofmt-formatted: %s", out)
 	}
-	run("vet", ".")
+	run("mod", "tidy")
+	run("vet", "./...")
 	testArgs := []string{"test", "-count=1"}
 	if out, err := exec.Command(goBin, "env", "CGO_ENABLED").Output(); err == nil && strings.TrimSpace(string(out)) == "1" {
 		testArgs = append(testArgs, "-race")
 	}
-	run(append(testArgs, ".")...)
+	run(append(testArgs, "./...")...)
+}
+
+// TestGoModRequiresRuntimeModules: go.mod from init requires the modules the runtime imports, at
+// the versions TestGoRuntime tests
+func TestGoModRequiresRuntimeModules(t *testing.T) {
+	for _, framework := range []string{"chi", "echo", "fiber"} {
+		content := generateGoModContent("example", framework)
+		for _, require := range goRuntimeRequires {
+			if !strings.Contains(content, "\t"+require+"\n") {
+				t.Errorf("%s: go.mod lacks %q:\n%s", framework, require, content)
+			}
+		}
+	}
 }
