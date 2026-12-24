@@ -148,28 +148,22 @@ func handleUsers(w http.ResponseWriter, r *http.Request) {
 
 #### 2. Safe Proxy Implementation
 
+Generated Go servers proxy through `internal/upstream` (the bffgen runtime, standard library only):
+
+- each attempt runs under `context.WithTimeout`, covering the response body as well as the headers, so a
+  hanging backend cannot hold a request (or its memory) forever
+- request bodies are read through `http.MaxBytesReader` (5 MiB, answered with 413 above that)
+- response bodies are always closed, and one connection pool per backend is reused
+- the circuit breaker is guarded by a mutex and tested with the race detector
+- the server sets `ReadHeaderTimeout`, `ReadTimeout` and `IdleTimeout` (no `http.ListenAndServe` without limits)
+
 ```go
-// Generated proxy with memory-safe operations
-func createProxyHandler(backendURL, backendPath string) http.HandlerFunc {
-    return func(w http.ResponseWriter, r *http.Request) {
-        // URL parsing with error handling
-        target, err := url.Parse(backendURL)
-        if err != nil {
-            http.Error(w, "Invalid backend URL", http.StatusInternalServerError)
-            return
-        }
-
-        // Create proxy with timeout to prevent memory leaks
-        proxy := httputil.NewSingleHostReverseProxy(target)
-
-        // Set timeout context
-        ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-        defer cancel()
-
-        r = r.WithContext(ctx)
-        proxy.ServeHTTP(w, r)
-    }
-}
+usersBackend := upstream.New("users", upstream.Options{
+    EnvKey: "USERS", BaseURL: "http://localhost:4001/api",
+    Timeout: 2 * time.Second, Retries: 1,
+    Breaker: upstream.BreakerOptions{Enabled: true, FailureThreshold: 3, ResetTimeout: 5 * time.Second},
+})
+r.Get("/api/users/{id}", usersBackend.Proxy("GET", "/users/{id}", param))
 ```
 
 #### 3. Safe JWT Validation

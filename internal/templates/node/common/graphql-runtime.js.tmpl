@@ -1,0 +1,274 @@
+/**
+ * GraphQL runtime for generated resolvers
+ * Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+ * bffgen ships a newer version and keeps your previous copy as graphql.js.bak.
+ *
+ * src/graphql/resolvers.generated.js builds its resolvers from:
+ *   JSONScalar                          the JSON scalar used by generated fields
+ *   createContext(req)                  per-request context: the user, forwarded headers, a call cache
+ *   endpointResolver(upstream, route)   a resolver that calls one backend endpoint
+ *   aggregateResolver(sources)          a resolver that calls several backends in parallel
+ *
+ * Authentication (src/middleware/auth.js reads and verifies the token, as for REST routes):
+ *   - a token that is present but invalid or expired rejects the whole request: HTTP 401 with
+ *     WWW-Authenticate and the code INVALID_TOKEN or TOKEN_EXPIRED, so a bad token is never
+ *     treated as no token
+ *   - no token: public fields resolve; fields of endpoints with requiresAuth or roles are null
+ *     with an UNAUTHENTICATED error
+ *   - roles: a user with none of the endpoint's roles gets a FORBIDDEN error (the required roles
+ *     are not revealed); roles are read as in src/middleware/authorize.js
+ * Your own resolvers can read context.user (the verified token payload) and context.userId.
+ *
+ * Backends are called through request() in src/utils/upstream.js, so every field gets the
+ * backend's timeout, retries and circuit breaker. Within one GraphQL request, identical GET calls
+ * (same backend, path and query) are made once and shared.
+ *
+ * A failing backend call makes its field null and adds an error whose extensions carry the same
+ * code as the REST routes, plus the backend name as `service`:
+ *   UPSTREAM_TIMEOUT       no response within the timeout                (REST: 504)
+ *   UPSTREAM_UNAVAILABLE   backend unreachable                           (REST: 503)
+ *   CIRCUIT_OPEN           circuit open; `retryAfter` gives the seconds  (REST: 503 + Retry-After)
+ *   UPSTREAM_ERROR         backend answered 5xx or invalid JSON          (REST: 502); also a
+ *                          redirect (3xx, with `upstreamStatus`), which is not followed
+ *   UPSTREAM_CLIENT_ERROR  backend answered 4xx; `upstreamStatus` and the parsed `upstreamBody`
+ *                          are included                                  (REST: passed through)
+ * Backend 5xx bodies are never passed on.
+ *
+ * Aggregates (as the REST aggregate routes): all sources are called in parallel.
+ *   - a required source fails, or every source fails: the aggregate field is null with that
+ *     source's error
+ *   - an optional source fails: its sub-field is null with its error (path [aggregate, source]),
+ *     the other sources are returned, and `sources` reports "ok" or the error code per source
+ */
+
+const { GraphQLError, GraphQLScalarType, Kind } = require('graphql');
+const { UpstreamError } = require('../services/httpClient');
+const { CircuitOpenError } = require('./circuit-breaker');
+const { request, requestHeaders } = require('./upstream');
+const { tokenFrom, verifyToken } = require('../middleware/auth');
+const { hasAnyRole } = require('../middleware/authorize');
+
+/**
+ * Value of a constant GraphQL literal (variables are already replaced during execution)
+ */
+function literalValue(ast) {
+  switch (ast.kind) {
+    case Kind.STRING:
+    case Kind.ENUM:
+      return ast.value;
+    case Kind.INT:
+      return Number.parseInt(ast.value, 10);
+    case Kind.FLOAT:
+      return Number.parseFloat(ast.value);
+    case Kind.BOOLEAN:
+      return ast.value;
+    case Kind.NULL:
+      return null;
+    case Kind.LIST:
+      return ast.values.map(literalValue);
+    case Kind.OBJECT:
+      return Object.fromEntries(ast.fields.map(field => [field.name.value, literalValue(field.value)]));
+    default:
+      throw new TypeError(`JSON cannot represent a ${ast.kind} literal`);
+  }
+}
+
+const JSONScalar = new GraphQLScalarType({
+  name: 'JSON',
+  description: 'Any JSON value: a parsed backend response, or an argument passed on to a backend.',
+  coerceOutputValue: value => value,
+  coerceInputValue: value => value,
+  coerceInputLiteral: literalValue
+});
+
+/**
+ * HTTP 401 for the whole request
+ */
+function unauthorized(message, code, challenge) {
+  return new GraphQLError(message, {
+    extensions: { code, http: { status: 401, headers: new Map([['www-authenticate', challenge]]) } }
+  });
+}
+
+/**
+ * Context for one GraphQL request (Express request). Throws a 401 GraphQLError when the request
+ * carries a token that is invalid or expired.
+ */
+function createContext(req) {
+  const context = { user: null, userId: null, headers: requestHeaders(req), calls: new Map() };
+  const token = tokenFrom(req);
+  if (token) {
+    try {
+      context.user = verifyToken(token);
+    } catch (error) {
+      if (error.name === 'TokenExpiredError') {
+        throw unauthorized('Token expired', 'TOKEN_EXPIRED', 'Bearer error="invalid_token", error_description="The token expired"');
+      }
+      throw unauthorized('Invalid token', 'INVALID_TOKEN', 'Bearer error="invalid_token"');
+    }
+    context.userId = context.user.userId || context.user.sub || null;
+  }
+  return context;
+}
+
+/**
+ * Throw the field error for a user who may not use a field, if any
+ * @param {Object} context - from createContext()
+ * @param {boolean} auth - the field needs a token
+ * @param {string[]} roles - the field needs one of these roles (implies auth)
+ */
+function checkAccess(context, auth, roles) {
+  if (!(auth || roles.length > 0)) {
+    return;
+  }
+  if (!context.user) {
+    throw new GraphQLError('Authentication required', { extensions: { code: 'UNAUTHENTICATED' } });
+  }
+  if (roles.length > 0 && !hasAnyRole(context.user, roles)) {
+    throw new GraphQLError('Insufficient role', { extensions: { code: 'FORBIDDEN' } });
+  }
+}
+
+/**
+ * GraphQL error for a failed backend call, or the error itself if it is not one of the runtime's
+ */
+function toGraphQLError(error) {
+  if (error instanceof CircuitOpenError) {
+    return new GraphQLError(error.message, {
+      cause: error,
+      extensions: {
+        code: error.code,
+        service: error.service,
+        retryAfter: Math.max(1, Math.ceil(error.retryAfterMs / 1000))
+      }
+    });
+  }
+  if (error instanceof UpstreamError) {
+    return new GraphQLError(error.message, {
+      cause: error,
+      extensions: { code: error.code, service: error.service }
+    });
+  }
+  return error;
+}
+
+/**
+ * GraphQL error for a backend's 4xx answer
+ */
+function clientError(upstream, route, { status, data }) {
+  return new GraphQLError(`${upstream.name} answered ${status} for ${route.method} ${route.path}`, {
+    extensions: {
+      code: 'UPSTREAM_CLIENT_ERROR',
+      service: upstream.name,
+      upstreamStatus: status,
+      upstreamBody: data
+    }
+  });
+}
+
+/**
+ * Call a backend endpoint for a field. GET calls are shared within the request.
+ * Resolves to the parsed body; rejects with a GraphQLError.
+ */
+async function callEndpoint(upstream, route, input, context) {
+  const method = route.method.toUpperCase();
+  const call = () => request(upstream, route, { ...input, headers: context.headers });
+  let pending;
+  if (method === 'GET' && context.calls) {
+    const key = JSON.stringify([upstream.name, route.path, input.params, input.query]);
+    if (!context.calls.has(key)) {
+      context.calls.set(key, call());
+    }
+    pending = context.calls.get(key);
+  } else {
+    pending = call();
+  }
+
+  let result;
+  try {
+    result = await pending;
+  } catch (error) {
+    throw toGraphQLError(error);
+  }
+  if (result.status >= 400) {
+    throw clientError(upstream, route, result);
+  }
+  if (result.status >= 300) {
+    throw new GraphQLError(`${upstream.name} answered ${result.status} for ${route.method} ${route.path} (redirects are not followed)`, {
+      extensions: { code: 'UPSTREAM_ERROR', service: upstream.name, upstreamStatus: result.status }
+    });
+  }
+  return result.data;
+}
+
+/**
+ * Resolver for a field backed by one endpoint.
+ * @param {Upstream} upstream - from createUpstream()
+ * @param {Object} route - { method, path } of the backend endpoint; path may contain :params
+ * @param {Object} [options]
+ * @param {string[]} [options.params] - names of the path params, read from the field's arguments
+ * @param {boolean} [options.auth] - the field needs a valid token
+ * @param {string[]} [options.roles] - the field needs one of these roles (implies auth)
+ *
+ * Field arguments: one per path param, `query` (JSON object, sent as the query string) and, for
+ * methods other than GET and HEAD, `input` (sent as the JSON body).
+ */
+function endpointResolver(upstream, route, { params = [], auth = false, roles = [] } = {}) {
+  return async (parent, args, context) => {
+    checkAccess(context, auth, roles);
+    const input = {
+      params: Object.fromEntries(params.map(name => [name, args[name]])),
+      query: args.query,
+      body: args.input
+    };
+    return callEndpoint(upstream, route, input, context);
+  };
+}
+
+/**
+ * Resolver for an aggregate field.
+ * @param {Array<{as: string, upstream: Upstream, path: string, required: boolean}>} sources -
+ *   GET requests to make; path may contain :params (also in its query string), filled from the
+ *   field's arguments
+ * @param {Object} [options] - params, auth and roles, as for endpointResolver()
+ */
+function aggregateResolver(sources, { params = [], auth = false, roles = [] } = {}) {
+  return async (parent, args, context) => {
+    checkAccess(context, auth, roles);
+    const values = Object.fromEntries(params.map(name => [name, args[name]]));
+    const results = await Promise.all(sources.map(source =>
+      callEndpoint(source.upstream, { method: 'GET', path: source.path }, { params: values }, context).then(
+        data => ({ data }),
+        error => {
+          if (!(error instanceof GraphQLError)) {
+            throw error; // a bug, not a failed backend call
+          }
+          return { error };
+        }
+      )
+    ));
+
+    const allFailed = results.every(result => 'error' in result);
+    const decisive = results.find((result, i) => 'error' in result && (sources[i].required || allFailed));
+    if (decisive) {
+      throw decisive.error;
+    }
+    const value = { sources: {} };
+    results.forEach((result, i) => {
+      const { as } = sources[i];
+      // An Error as a field's value makes that field null and reports the error at its path
+      value[as] = 'error' in result ? result.error : result.data;
+      value.sources[as] = 'error' in result ? result.error.extensions.code : 'ok';
+    });
+    return value;
+  };
+}
+
+module.exports = {
+  JSONScalar,
+  createContext,
+  endpointResolver,
+  aggregateResolver,
+  checkAccess,
+  toGraphQLError
+};

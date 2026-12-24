@@ -2,8 +2,8 @@
 
 <!-- readme:begin:intro -->
 **Generate a Backend-for-Frontend from a config file.** bffgen scaffolds a BFF in **Node.js (Express or
-Fastify)** or **Python (FastAPI)** that proxies and aggregates your backend services, with JWT auth and
-roles, rate limiting, timeouts, retries and circuit breakers already wired in. Edit `bffgen.config.json`,
+Fastify, or GraphQL with Apollo Server)** or **Python (FastAPI)** that proxies and aggregates your backend
+services, with JWT auth and roles, rate limiting, timeouts, retries and circuit breakers already wired in. Edit `bffgen.config.json`,
 run `bffgen generate`, and your own code survives regeneration.
 <!-- readme:end:intro -->
 

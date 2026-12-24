@@ -1,0 +1,152 @@
+// Circuit breaker for backend calls.
+// Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+// bffgen ships a newer version and keeps your previous copy as breaker.go.bak.
+//
+// Stops calling a backend that keeps failing, so requests fail fast instead of piling up.
+//
+//	closed     calls pass through; FailureThreshold consecutive failures open the circuit
+//	open       calls are rejected with a CIRCUIT_OPEN error until ResetTimeout has passed
+//	half-open  one trial call is let through: success closes the circuit, failure reopens it
+//
+// Timeouts, unreachable backends and 5xx answers are failures; 4xx answers are not (the backend
+// is up). A call abandoned because the client went away counts as neither.
+
+package upstream
+
+import (
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+)
+
+// Circuit states, as returned by Breaker.State.
+const (
+	StateClosed   = "closed"
+	StateOpen     = "open"
+	StateHalfOpen = "half-open"
+)
+
+// Breaker is a circuit breaker for one backend. It is safe for concurrent use.
+type Breaker struct {
+	name             string
+	failureThreshold int
+	resetTimeout     time.Duration
+	now              func() time.Time
+
+	mu            sync.Mutex
+	state         string
+	failures      int
+	nextAttempt   time.Time
+	trialInFlight bool
+}
+
+// NewBreaker returns a closed circuit breaker. A failureThreshold below 1 means 5, a
+// resetTimeout of 0 or less means 30 seconds.
+func NewBreaker(name string, failureThreshold int, resetTimeout time.Duration) *Breaker {
+	if failureThreshold < 1 {
+		failureThreshold = 5
+	}
+	if resetTimeout <= 0 {
+		resetTimeout = 30 * time.Second
+	}
+	return &Breaker{
+		name:             name,
+		failureThreshold: failureThreshold,
+		resetTimeout:     resetTimeout,
+		now:              time.Now,
+		state:            StateClosed,
+	}
+}
+
+// State returns StateClosed, StateOpen or StateHalfOpen.
+func (b *Breaker) State() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.state
+}
+
+// Execute calls fn unless the circuit is open, and records the outcome. When the circuit is
+// open it returns an *Error with code CIRCUIT_OPEN and RetryAfter set, without calling fn.
+// An *Error returned by fn counts as a failure; nil counts as a success; any other error
+// (such as a cancelled context) counts as neither.
+func (b *Breaker) Execute(fn func() error) error {
+	trial, retryAfter, ok := b.allow()
+	if !ok {
+		return &Error{
+			Code:       CodeCircuitOpen,
+			Service:    b.name,
+			Message:    "circuit breaker for " + b.name + " is open",
+			RetryAfter: retryAfter,
+		}
+	}
+	err := fn()
+	var upstreamErr *Error
+	switch {
+	case err == nil:
+		b.record(trial, false)
+	case errors.As(err, &upstreamErr):
+		b.record(trial, true)
+	default:
+		b.release(trial)
+	}
+	return err
+}
+
+// allow reports whether a call may go through now and whether it is the half-open trial. It
+// moves an open circuit to half-open once ResetTimeout has passed. When the call is refused,
+// retryAfter is the time left until the next trial.
+func (b *Breaker) allow() (trial bool, retryAfter time.Duration, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch b.state {
+	case StateClosed:
+		return false, 0, true
+	case StateOpen:
+		now := b.now()
+		if now.Before(b.nextAttempt) {
+			return false, b.nextAttempt.Sub(now), false
+		}
+		b.state = StateHalfOpen
+		slog.Info("circuit breaker half-open, sending a trial request", "service", b.name)
+	}
+	if b.trialInFlight {
+		// another request is the trial; the next decision comes with its outcome
+		return false, 0, false
+	}
+	b.trialInFlight = true
+	return true, 0, true
+}
+
+func (b *Breaker) record(trial, failed bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if trial {
+		b.trialInFlight = false
+	}
+	if !failed {
+		b.failures = 0
+		if b.state == StateHalfOpen {
+			b.state = StateClosed
+			slog.Info("circuit breaker closed after a successful trial", "service", b.name)
+		}
+		return
+	}
+	b.failures++
+	if b.state == StateHalfOpen || (b.state == StateClosed && b.failures >= b.failureThreshold) {
+		b.state = StateOpen
+		b.nextAttempt = b.now().Add(b.resetTimeout)
+		slog.Error("circuit breaker open", "service", b.name, "failures", b.failures,
+			"retry_at", b.nextAttempt.UTC().Format(time.RFC3339))
+	}
+}
+
+// release ends a call whose outcome says nothing about the backend.
+func (b *Breaker) release(trial bool) {
+	if !trial {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.trialInFlight = false
+}

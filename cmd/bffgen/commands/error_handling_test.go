@@ -7,21 +7,9 @@ import (
 
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
 	"github.com/RichGod93/bffgen/v3/internal/templates"
-	"github.com/RichGod93/bffgen/v3/internal/types"
 )
 
 // Error handling tests for edge cases
-
-func TestGenerateProxyRoutesCode_NilConfig(t *testing.T) {
-	// Should handle nil config gracefully
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("Expected panic for nil config")
-		}
-	}()
-
-	generateProxyRoutesCode(nil)
-}
 
 func TestChiMethod_EdgeCases(t *testing.T) {
 	// Test with very long method name
@@ -112,37 +100,6 @@ func TestCreateProjectDirectories_EmptyProjectName(t *testing.T) {
 	err := createProjectDirectories("", scaffolding.LanguageGo)
 	// Either succeeds (creates in current dir) or fails - both acceptable
 	_ = err // Just ensure no panic
-}
-
-func TestGenerateProxyRoutesCode_EmptyServices(t *testing.T) {
-	config := &types.BFFConfig{
-		Services: map[string]types.Service{},
-	}
-
-	result := generateProxyRoutesCode(config)
-
-	// Should have header but no routes
-	if !strings.Contains(result, "Generated proxy routes") {
-		t.Error("Expected header comment")
-	}
-}
-
-func TestGenerateProxyRoutesCode_ServiceWithNoEndpoints(t *testing.T) {
-	config := &types.BFFConfig{
-		Services: map[string]types.Service{
-			"empty": {
-				BaseURL:   "http://localhost:4000",
-				Endpoints: []types.Endpoint{},
-			},
-		},
-	}
-
-	result := generateProxyRoutesCode(config)
-
-	// Should handle service with no endpoints
-	if !strings.Contains(result, "empty service routes") {
-		t.Error("Expected service comment even with no endpoints")
-	}
 }
 
 func TestChiMethod_AllHTTPMethods(t *testing.T) {

@@ -5,8 +5,12 @@ listens (unreachable backend). /api/admin/users requires the "admin" role (RBAC)
 The aggregates combine users/orders/products (all up), add a slow and an unreachable optional
 source (partial degradation), and fail every source (/api/broken).
 
+Go configs (bff.config.yaml) get the same backends without aggregates, which Go projects don't
+support yet; the file is written as JSON, which is valid YAML.
+
 usage: python3 fixtures.py node bffgen.config.json
        python3 fixtures.py python bffgen.config.py.json
+       python3 fixtures.py go bff.config.yaml
 """
 import json
 import sys
@@ -15,7 +19,7 @@ mode, path = sys.argv[1], sys.argv[2]
 
 
 def endpoint(name, method, exposed, upstream, roles=None):
-    if mode == "node":
+    if mode in ("node", "go"):
         ep = {"name": name, "path": upstream, "method": method, "exposeAs": exposed, "requiresAuth": True}
     else:
         ep = {"name": name, "method": method, "path": exposed, "upstreamPath": upstream, "requiresAuth": True}
@@ -25,7 +29,7 @@ def endpoint(name, method, exposed, upstream, roles=None):
 
 
 def service(name, port, extra=()):
-    param = ":id" if mode == "node" else "{id}"
+    param = "{id}" if mode == "python" else ":id"
     return {
         "name": name,
         "baseUrl": f"http://localhost:{port}/api",
@@ -40,9 +44,12 @@ def service(name, port, extra=()):
     }
 
 
-with open(path) as f:
-    config = json.load(f)
-items = ("/orders/{orderId}/items/{itemId}" if mode == "node" else "/orders/:orderId/items/:itemId")
+if mode == "go":
+    config = {}
+else:
+    with open(path) as f:
+        config = json.load(f)
+items = ("/orders/:orderId/items/:itemId" if mode == "python" else "/orders/{orderId}/items/{itemId}")
 config["backends"] = [
     service("users", 4001, [
         endpoint("create_user", "POST", "/api/users", "/users"),
@@ -61,7 +68,16 @@ def source(backend, upstream, key, required=False):
     return src
 
 
-p = ":id" if mode == "node" else "{id}"
+if mode == "go":
+    # bff.config.yaml: services keyed by name; port and defaults in settings
+    services = {}
+    for backend in config["backends"]:
+        services[backend.pop("name")] = backend
+    with open(path, "w") as f:
+        json.dump({"services": services, "settings": {"port": 8080, "timeout": "10s"}}, f, indent=2)
+    sys.exit(0)
+
+p = "{id}" if mode == "python" else ":id"
 config["aggregates"] = [
     {"name": "dashboard", "exposeAs": f"/api/dashboard/{p}", "requiresAuth": True, "sources": [
         source("users", f"/users/{p}", "user", required=True),

@@ -1,4 +1,4 @@
-// Generated Express.js BFF server for {{.ProjectName}}
+// Generated Express.js BFF server for {{.ProjectName}}{{if .GraphQL}} (GraphQL API at /graphql){{end}}
 require('dotenv').config({ quiet: true });
 const { randomUUID } = require('crypto');
 const { isIPv4 } = require('net');
@@ -13,6 +13,9 @@ const { authenticate, signToken, demoLoginEnabled } = require('./middleware/auth
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 {{- if .APIDocs}}
 const { setupSwagger } = require('./config/swagger-setup');
+{{- end}}
+{{- if .GraphQL}}
+const { graphqlHandler, stopGraphQL } = require('./graphql/server');
 {{- end}}
 
 const app = express();
@@ -29,7 +32,11 @@ app.use((req, res, next) => {
 });
 
 // Middleware
+{{- if .GraphQL}}
+const securityHeaders = helmet({
+{{- else}}
 app.use(helmet({
+{{- end}}
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
@@ -38,7 +45,18 @@ app.use(helmet({
       imgSrc: ["'self'", "data:", "https:"],
     },
   },
+{{- if .GraphQL}}
+});
+// Apollo Sandbox (the page at GET /graphql, not served when NODE_ENV=production) loads from
+// Apollo's CDN, which the Content-Security-Policy above blocks; it gets the other headers only.
+const sandboxHeaders = helmet({ contentSecurityPolicy: false });
+app.use((req, res, next) => {
+  const sandbox = process.env.NODE_ENV !== 'production' && req.method === 'GET' && req.path === '/graphql';
+  return (sandbox ? sandboxHeaders : securityHeaders)(req, res, next);
+});
+{{- else}}
 }));
+{{- end}}
 
 app.use(cookieParser());
 app.use(express.json({ limit: '5mb' }));
@@ -69,7 +87,7 @@ const limiter = rateLimit({
     return ipKeyGenerator(ip);
   },
 });
-app.use('/api/', limiter);
+app.use({{if .GraphQL}}['/api/', '/graphql']{{else}}'/api/'{{end}}, limiter);
 
 // CORS configuration
 const corsOrigins = process.env.CORS_ORIGINS 
@@ -182,6 +200,11 @@ app.get('/api/auth/profile', authenticate, (req, res) => {
   });
 });
 
+{{if .GraphQL -}}
+// GraphQL API: Apollo Server (src/graphql/server.js)
+app.use('/graphql', graphqlHandler);
+
+{{end -}}
 // bffgen:begin:routes
 // Auto-generated route imports and registrations
 // Do not modify this section manually - use 'bffgen generate' to update
@@ -205,7 +228,11 @@ if (require.main === module) {
     console.log('SIGTERM signal received: closing HTTP server');
     server.close(() => {
       console.log('HTTP server closed');
+{{- if .GraphQL}}
+      stopGraphQL().finally(() => process.exit(0));
+{{- else}}
       process.exit(0);
+{{- end}}
     });
   });
 }

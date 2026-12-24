@@ -129,7 +129,7 @@ bffgen init my-bff --lang go --framework chi
 cd my-bff
 bffgen add-template ecommerce
 bffgen generate
-go run main.go
+go mod tidy && go run .
 ```
 
 ## Generated File Structure
@@ -158,6 +158,7 @@ my-bff/
 ```
 my-bff/
 ├── main.go                # Chi server and proxy routes (bffgen generate updates it)
+├── internal/upstream/     # bffgen runtime: timeouts, retries, circuit breaker
 ├── go.mod
 └── bff.config.yaml
 ```
@@ -244,7 +245,14 @@ RATE_LIMIT=100
 
 ### Go (experimental)
 
-Generated Go projects read no environment variables yet; the server listens on `:8080`.
+```bash
+PORT=8080                              # listen port (default: settings.port)
+USERS_URL=http://users:4001/api        # per backend (<NAME> = backend name in upper case)
+USERS_TIMEOUT=2000                     # per-attempt timeout in ms
+USERS_RETRIES=1                        # extra attempts for GET/HEAD/OPTIONS
+USERS_CIRCUIT_FAILURE_THRESHOLD=3      # consecutive failures that open the circuit
+USERS_CIRCUIT_RESET_TIMEOUT=5000       # ms before a trial request
+```
 
 ## NPM Scripts (Node.js)
 

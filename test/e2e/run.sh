@@ -3,11 +3,13 @@
 # then lint, the project's own tests, a dependency audit, and the HTTP checks in checks.js
 # against the mock backends in mock.js.
 #
-#   test/e2e/run.sh <nodejs-express|nodejs-fastify|python-fastapi|go-chi|go-echo|go-fiber> <workdir>
+#   test/e2e/run.sh <nodejs-express|nodejs-fastify|nodejs-apollo|python-fastapi|go-chi|go-echo|go-fiber> <workdir>
 #
 # Go targets (experimental; the server is Chi for every framework) check that the project builds as
-# created by init and after a template's routes are generated, vets, serves /health and registers the
-# proxy routes. The HTTP checks in checks.js are for the Node.js and Python targets.
+# created by init and after a template's routes are generated, then run the routing and
+# fault-tolerance part of checks.js (BFF_CHECKS=go: no auth, RBAC or aggregates yet) against the
+# e2e backends. Apollo projects (nodejs-apollo) get the GraphQL counterparts in graphql-checks.js
+# and need Node.js 24.9+.
 #
 # BFFGEN   CLI to test (default: bffgen on PATH)
 # PYTHON   interpreter for the FastAPI virtualenv (default: python3)
@@ -42,6 +44,26 @@ production_login_404() {
     -d '{"email":"dev@example.com","password":"secret12"}' "localhost:$p/api/auth/login")
   kill $pid 2>/dev/null; wait $pid 2>/dev/null
   echo "login status: $code"; [ "$code" = 404 ]
+}
+
+# production_introspection_off: a production Apollo server refuses introspection and serves no Sandbox
+production_introspection_off() {
+  local p=$((port + 2)) pid code=000 sandbox=000
+  PORT=$p NODE_ENV=production JWT_SECRET=0123456789abcdef0123456789abcdef01234567 node src/index.js & pid=$!
+  for _ in $(seq 100); do curl -fs "localhost:$p/health" >/dev/null && break; sleep 0.2; done
+  code=$(curl -s -o "$work/introspection.json" -w '%{http_code}' -X POST -H 'content-type: application/json' \
+    -d '{"query":"{ __schema { queryType { name } } }"}' "localhost:$p/graphql")
+  sandbox=$(curl -s -o /dev/null -w '%{http_code}' -H 'accept: text/html' "localhost:$p/graphql")
+  kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  echo "introspection status: $code, landing page status: $sandbox"; cat "$work/introspection.json"
+  [ "$code" = 400 ] && grep -q "introspection is not allowed" "$work/introspection.json" && [ "$sandbox" != 200 ]
+}
+
+# edited_generated_file_kept: an edited generated file survives `bffgen generate`
+edited_generated_file_kept() {
+  local file=src/graphql/resolvers.generated.js
+  echo "// edited by the e2e test" >>"$file"
+  "$bffgen" generate && grep -q "edited by the e2e test" "$file" && "$bffgen" generate --check
 }
 
 mkdir -p "$work" && work="$(cd "$work" && pwd)"
@@ -88,6 +110,24 @@ case "$lang" in
     start=(env PORT="$port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
     export BFF_CHECKS=node
     ;;
+  nodejs-apollo)
+    python3 -I "$here/fixtures.py" node bffgen.config.json
+    step "bffgen generate" "$bffgen" generate
+    step "bffgen generate --check (idempotent)" "$bffgen" generate --check
+    step "no REST route files" sh -c '! test -e src/routes'
+    step "$pm install" "${install[@]}"
+    step "$pm wrote $lockfile" test -f "$lockfile"
+    step "$pm run lint" "${run[@]}" lint
+    # the test script runs Jest with VM modules (Apollo Server is ESM-only)
+    step "$pm test" "${run[@]}" test
+    [ "${AUDIT:-1}" = 0 ] || step "$pm audit (production deps, high+)" "${audit[@]}"
+    step "production: refuses to start without JWT_SECRET" sh -c 'NODE_ENV=production JWT_SECRET= node -e "require(\"./src/index\")" 2>&1 | grep "JWT_SECRET must be set"'
+    step "production: no demo login (404)" production_login_404
+    step "production: introspection and Sandbox off" production_introspection_off
+    step "regeneration keeps an edited generated file" edited_generated_file_kept
+    start=(env PORT="$port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
+    checks=graphql-checks.js
+    ;;
   python-fastapi)
     python3 -I "$here/fixtures.py" python bffgen.config.py.json
     step "bffgen generate" "$bffgen" generate
@@ -113,12 +153,16 @@ case "$lang" in
     step "go mod tidy" go mod tidy
     step "go build (with routes)" go build -o "$work/server" .
     step "go vet" go vet ./...
-    "$work/server" >"$work/server.log" 2>&1 & server=$!
-    trap 'kill $server 2>/dev/null' EXIT
-    step "serves /health" sh -c 'for _ in $(seq 100); do curl -fs localhost:8080/health >/dev/null && exit 0; sleep 0.2; done; exit 1'
-    # registered and proxied: no backend is running, so 502 (an unknown route would be 404)
-    step "proxy route registered (502 without backend)" sh -c '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST localhost:8080/api/auth/login)" = 502 ]'
-    exit $status
+    # the e2e backends (fixtures.py) replace the template's: routing and fault-tolerance checks
+    python3 -I "$here/fixtures.py" go bff.config.yaml
+    step "bffgen generate (e2e backends)" "$bffgen" generate
+    step "bffgen generate --check (idempotent)" "$bffgen" generate --check
+    step "runtime written (internal/upstream)" sh -c 'grep -q "bffgen:runtime" internal/upstream/upstream.go internal/upstream/breaker.go'
+    step "go build (e2e backends)" go build -o "$work/server" .
+    step "go vet (e2e backends)" go vet ./...
+    step "gofmt clean" sh -c '[ -z "$(gofmt -l .)" ]'
+    start=(env PORT="$port" "$work/server")
+    export BFF_CHECKS=go
     ;;
   *) echo "unsupported language: $lang" >&2; exit 2 ;;
 esac
@@ -127,5 +171,5 @@ node "$here/mock.js" & mock=$!
 "${start[@]}" >"$work/server.log" 2>&1 & server=$!
 trap 'kill $mock $server 2>/dev/null' EXIT
 for _ in $(seq 100); do curl -fs "localhost:$port/health" >/dev/null && break; sleep 0.2; done
-node "$here/checks.js" "http://localhost:$port" || { status=1; echo "--- server log"; tail -n 40 "$work/server.log"; }
+node "$here/${checks:-checks.js}" "http://localhost:$port" || { status=1; echo "--- server log"; tail -n 40 "$work/server.log"; }
 exit $status

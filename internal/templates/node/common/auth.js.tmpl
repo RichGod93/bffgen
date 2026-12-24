@@ -1,6 +1,6 @@
 /**
  * JWT authentication for generated routes, aggregates and src/index.js
- * Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 3). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as auth.js.bak.
  *
  * authenticate works as Express middleware (req, res, next) and as a Fastify onRequest /
@@ -12,6 +12,7 @@
  *   TOKEN_EXPIRED    exp is in the past
  *   INVALID_TOKEN    bad signature, other algorithm, malformed, or nbf in the future
  * The verified payload is set as req.user (request.user), and its userId or sub as req.userId.
+ * tokenFrom and verifyToken are exported for code that checks tokens itself (src/utils/graphql.js).
  *
  * JWT_SECRET:
  *   - NODE_ENV=production: required, at least 32 characters (RFC 7518 3.2) and not one of
@@ -151,4 +152,4 @@ function demoLoginEnabled() {
   return process.env.NODE_ENV !== 'production';
 }
 
-module.exports = { authenticate, optionalAuth, verifyToken, signToken, demoLoginEnabled };
+module.exports = { authenticate, optionalAuth, tokenFrom, verifyToken, signToken, demoLoginEnabled };

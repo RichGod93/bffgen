@@ -1,0 +1,54 @@
+/**
+ * GraphQL tests
+ * Created by bffgen
+ */
+
+const request = require('supertest');
+const app = require('../../src/index');
+const { stopGraphQL } = require('../../src/graphql/server');
+const { signToken } = require('../../src/middleware/auth');
+
+const query = body => request(app)
+  .post('/graphql')
+  .set('Content-Type', 'application/json')
+  .send(body);
+
+describe('POST /graphql', () => {
+  afterAll(() => stopGraphQL());
+
+  it('answers the status query', async () => {
+    const response = await query({ query: '{ status }' }).expect(200);
+
+    expect(response.body.data).toEqual({ status: 'ok' });
+  });
+
+  it('reports an unknown field as a validation error', async () => {
+    const response = await query({ query: '{ noSuchField }' }).expect(400);
+
+    expect(response.body.errors[0].extensions.code).toBe('GRAPHQL_VALIDATION_FAILED');
+  });
+
+  it('rejects an invalid token with 401 for the whole request', async () => {
+    const response = await query({ query: '{ status }' })
+      .set('Authorization', 'Bearer not-a-valid-token')
+      .expect(401);
+
+    expect(response.headers['www-authenticate']).toBe('Bearer error="invalid_token"');
+    expect(response.body.errors[0].extensions.code).toBe('INVALID_TOKEN');
+  });
+
+  it('accepts a valid token', async () => {
+    const token = signToken({ sub: 'test-user' });
+    const response = await query({ query: '{ status }' })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    expect(response.body.data).toEqual({ status: 'ok' });
+  });
+
+  it('refuses a GET request without a preflight header (CSRF prevention)', async () => {
+    const response = await request(app).get('/graphql').query({ query: '{ status }' });
+
+    expect(response.status).toBe(400);
+  });
+});

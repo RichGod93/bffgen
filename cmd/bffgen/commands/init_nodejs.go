@@ -17,7 +17,22 @@ import (
 
 // createNodeExpressMainFileWithOptions creates Express index.js from template with options
 func createNodeExpressMainFileWithOptions(projectName string, backendServs []types.BackendService, opts ProjectOptions) error {
+	return createExpressProject(projectName, backendServs, opts, false)
+}
+
+// createNodeApolloMainFileWithOptions creates an Apollo (nodejs-apollo) project: the Express project
+// with Apollo Server at /graphql instead of REST routes
+func createNodeApolloMainFileWithOptions(projectName string, backendServs []types.BackendService, opts ProjectOptions) error {
+	return createExpressProject(projectName, backendServs, opts, true)
+}
+
+// createExpressProject writes an Express project; graphql makes it the Apollo variant
+func createExpressProject(projectName string, backendServs []types.BackendService, opts ProjectOptions, graphql bool) error {
 	loader := templates.NewTemplateLoader(scaffolding.LanguageNodeExpress)
+	runtime, framework := "nodejs-express", "express"
+	if graphql {
+		runtime, framework = string(scaffolding.LanguageNodeApollo), "apollo"
+	}
 
 	// Convert backend services to template format
 	var services []templates.BackendServiceData
@@ -32,8 +47,8 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 	// Prepare template data
 	data := &templates.TemplateData{
 		ProjectName:        projectName,
-		Runtime:            "nodejs-express",
-		Framework:          "express",
+		Runtime:            runtime,
+		Framework:          framework,
 		CORSOrigins:        templates.FormatCORSOriginsForJSON([]string{"localhost:3000", "localhost:3001"}),
 		CORSOriginsJS:      templates.FormatCORSOriginsForJS([]string{"localhost:3000", "localhost:3001"}),
 		CORSOriginsEnv:     templates.FormatCORSOriginsForEnv([]string{"localhost:3000", "localhost:3001"}),
@@ -43,12 +58,29 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 		BackendServices:    services,
 		PM:                 opts.nodePM(),
 		NodeEngines:        nodeSetting("node_version", "^22.20.0 || >=24"),
-		APIDocs:            !opts.SkipDocs,
+		// GraphQL projects describe themselves through introspection, not docs/openapi.json
+		APIDocs: !opts.SkipDocs && !graphql,
+		GraphQL: graphql,
+	}
+	if graphql {
+		data.BackendRoutes = "// (none: this project serves its backends through GraphQL, see src/graphql/)"
+		// Apollo Server needs 22.18+; its tests need 24.9+ (Jest loads the ESM-only package through VM modules)
+		data.NodeEngines = nodeSetting("node_version_apollo", ">=24.9.0")
 	}
 
-	versions, err := templates.LoadVersions(data.Runtime)
+	versions, err := templates.LoadVersions("nodejs-express")
 	if err != nil {
 		return err
+	}
+	if graphql {
+		// The nodejs-apollo section holds only the GraphQL packages; everything else is the Express project's
+		extra, err := templates.LoadVersions(runtime)
+		if err != nil {
+			return err
+		}
+		for name, version := range extra {
+			versions[name] = version
+		}
 	}
 	data.Versions = versions
 
@@ -92,7 +124,7 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 		return err
 	}
 
-	if err := writePackageManagerFiles(projectName, data.PM); err != nil {
+	if err := writePackageManagerFiles(projectName, data.PM, graphql); err != nil {
 		return err
 	}
 
@@ -127,10 +159,12 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 		return fmt.Errorf("failed to create aggregation utilities: %w", err)
 	}
 
-	// Generate example controllers (optional)
-	if err := createExampleControllers(projectName, scaffolding.LanguageNodeExpress, "express"); err != nil {
-		// Non-fatal, just log warning
-		fmt.Printf("Warning: failed to create example controllers: %v\n", err)
+	// Generate example controllers (optional; they are REST controllers)
+	if !graphql {
+		if err := createExampleControllers(projectName, scaffolding.LanguageNodeExpress, "express"); err != nil {
+			// Non-fatal, just log warning
+			fmt.Printf("Warning: failed to create example controllers: %v\n", err)
+		}
 	}
 
 	// Generate optional Redis setup files
@@ -139,9 +173,15 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 		fmt.Printf("Warning: failed to create Redis setup files: %v\n", err)
 	}
 
-	// Generate HTTP client and service files
-	if err := createServiceFiles(projectName, scaffolding.LanguageNodeExpress, "express"); err != nil {
+	// Generate HTTP client and service files (framework "apollo" adds the GraphQL runtime)
+	if err := createServiceFiles(projectName, scaffolding.LanguageNodeExpress, framework); err != nil {
 		return fmt.Errorf("failed to create service files: %w", err)
+	}
+
+	if graphql {
+		if err := createGraphQLFiles(projectName, opts.SkipTests); err != nil {
+			return fmt.Errorf("failed to create GraphQL files: %w", err)
+		}
 	}
 
 	// Conditionally generate test files
@@ -152,7 +192,7 @@ func createNodeExpressMainFileWithOptions(projectName string, backendServs []typ
 	}
 
 	// Conditionally generate Swagger files
-	if !opts.SkipDocs {
+	if data.APIDocs {
 		if err := createSwaggerFiles(projectName, scaffolding.LanguageNodeExpress, "express", projectName); err != nil {
 			return fmt.Errorf("failed to create swagger files: %w", err)
 		}
@@ -238,7 +278,7 @@ func createNodeFastifyMainFileWithOptions(projectName string, backendServs []typ
 		return err
 	}
 
-	if err := writePackageManagerFiles(projectName, data.PM); err != nil {
+	if err := writePackageManagerFiles(projectName, data.PM, false); err != nil {
 		return err
 	}
 

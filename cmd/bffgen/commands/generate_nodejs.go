@@ -55,6 +55,10 @@ func generateNodeJS() error {
 		return fmt.Errorf("failed to parse config: %w", err)
 	}
 
+	if project, ok := config["project"].(map[string]interface{}); ok && project["framework"] == "apollo" {
+		return generateApollo(config) // GraphQL schema and resolvers instead of routes
+	}
+
 	// Get backends
 	backends, ok := config["backends"].([]interface{})
 	if !ok || len(backends) == 0 {

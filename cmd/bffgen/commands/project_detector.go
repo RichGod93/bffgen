@@ -93,7 +93,7 @@ func normalizeRuntime(runtime string) string {
 		return "go"
 	case "node", "nodejs", "nodejs-express", "express":
 		return "nodejs"
-	case "nodejs-fastify", "fastify":
+	case "nodejs-fastify", "fastify", "nodejs-apollo", "apollo":
 		return "nodejs"
 	case "python", "python-fastapi", "fastapi-python":
 		return "python"

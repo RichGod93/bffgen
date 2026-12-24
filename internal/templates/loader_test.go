@@ -419,7 +419,7 @@ func TestMiddlewareTemplates(t *testing.T) {
 			langType:  scaffolding.LanguageNodeExpress,
 			framework: "express",
 			filename:  "auth.js.tmpl",
-			contains:  []string{"authenticate", "algorithms: [ALGORITHM]", "Bearer", "req.user", "bffgen:runtime 2", "createSecretKey"},
+			contains:  []string{"authenticate", "algorithms: [ALGORITHM]", "Bearer", "req.user", "bffgen:runtime 3", "createSecretKey"},
 		},
 		{
 			name:      "Express error middleware",

@@ -109,7 +109,11 @@ jobs:
           - { lang: nodejs-fastify, pkg-manager: pnpm }
           - { lang: nodejs-express, pkg-manager: yarn }
           - { lang: nodejs-fastify, pkg-manager: yarn }
-          # Go: init -> generate -> build -> vet -> /health
+          # Apollo projects need Node.js 24.9+ (Jest loads the ESM-only Apollo Server with VM modules)
+          - { lang: nodejs-apollo, pkg-manager: npm, node: 24 }
+          - { lang: nodejs-apollo, pkg-manager: pnpm, node: 24 }
+          - { lang: nodejs-apollo, pkg-manager: yarn, node: 24 }
+          # Go: init -> generate -> build -> vet -> routing and fault-tolerance checks (checks.js, BFF_CHECKS=go)
           - { lang: go-chi, pkg-manager: npm }
           - { lang: go-echo, pkg-manager: npm }
           - { lang: go-fiber, pkg-manager: npm }
@@ -123,7 +127,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: ${{ matrix.node || 22 }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: matrix.lang == 'python-fastapi'
@@ -143,6 +147,13 @@ jobs:
           BFFGEN: ${{ runner.temp }}/bffgen
           PKG_MANAGER: ${{ matrix.pkg-manager }}
         run: test/e2e/run.sh "${{ matrix.lang }}" "$RUNNER_TEMP/e2e"
+
+      # Unit tests of the GraphQL runtime (src/utils/graphql.js) inside a generated Apollo project
+      - name: GraphQL runtime tests
+        if: matrix.lang == 'nodejs-apollo' && matrix.pkg-manager == 'npm'
+        env:
+          BFFGEN: ${{ runner.temp }}/bffgen
+        run: test/runtime/run.sh "$RUNNER_TEMP/runtime"
 
       # The generated Dockerfile (bffgen add-infra --docker) builds, and the container becomes
       # healthy in production mode

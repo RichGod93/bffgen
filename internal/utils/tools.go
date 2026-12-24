@@ -60,7 +60,7 @@ func CheckRequiredTools(projectType string) ([]ToolInfo, []ToolInfo) {
 		optional = append(optional, *CheckTool("Docker", "docker"))
 		optional = append(optional, *CheckTool("Make", "make"))
 
-	case "nodejs", "nodejs-express", "nodejs-fastify":
+	case "nodejs", "nodejs-express", "nodejs-fastify", "nodejs-apollo":
 		nodeTool := CheckTool("Node.js", "node")
 		nodeTool.Required = true
 		required = append(required, *nodeTool)

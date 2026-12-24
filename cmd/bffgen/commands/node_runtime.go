@@ -32,12 +32,17 @@ type runtimeFile struct {
 
 // nodeRuntimeFiles are written by init and kept current by generate
 var nodeRuntimeFiles = []runtimeFile{
-	{template: "upstream.js.tmpl", version: 3, path: filepath.Join("src", "utils", "upstream.js")},
+	{template: "upstream.js.tmpl", version: 4, path: filepath.Join("src", "utils", "upstream.js")},
 	{template: "service-base.js.tmpl", version: 2, path: filepath.Join("src", "services", "httpClient.js")},
 	{template: "circuit-breaker.js.tmpl", version: 1, path: filepath.Join("src", "utils", "circuit-breaker.js")},
 	{template: "authorize.js.tmpl", version: 1, path: filepath.Join("src", "middleware", "authorize.js"), userIfUnmarked: true},
 	// Before 3.10 init wrote a framework-specific auth.js without a marker; it is replaced (with a backup)
-	{template: "auth.js.tmpl", version: 2, path: filepath.Join("src", "middleware", "auth.js")},
+	{template: "auth.js.tmpl", version: 3, path: filepath.Join("src", "middleware", "auth.js")},
+}
+
+// apolloRuntimeFiles are written, in addition to nodeRuntimeFiles, for Apollo (nodejs-apollo) projects
+var apolloRuntimeFiles = []runtimeFile{
+	{template: "graphql-runtime.js.tmpl", version: 1, path: filepath.Join("src", "utils", "graphql.js")},
 }
 
 // pythonRuntimeFiles are written by init and kept current by generate (templates under python/common)
@@ -46,6 +51,12 @@ var pythonRuntimeFiles = []runtimeFile{
 	{template: "http_client.py.tmpl", version: 1, path: filepath.Join("services", "http_client.py")},
 	{template: "circuit_breaker.py.tmpl", version: 1, path: filepath.Join("utils", "circuit_breaker.py")},
 	{template: "authorize.py.tmpl", version: 1, path: filepath.Join("utils", "authorize.py"), userIfUnmarked: true},
+}
+
+// goRuntimeFiles are written and kept current by generate in Go projects (templates under go/upstream)
+var goRuntimeFiles = []runtimeFile{
+	{template: "upstream.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "upstream.go"), userIfUnmarked: true},
+	{template: "breaker.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "breaker.go"), userIfUnmarked: true},
 }
 
 // runtimeAction describes what ensureRuntimeFiles did (or would do) to one file
@@ -78,14 +89,20 @@ func runtimeConflict(actions []runtimeAction, path string) string {
 // ensureNodeRuntimeFiles keeps the Node.js runtime files in projectDir current (see ensureRuntimeFiles)
 func ensureNodeRuntimeFiles(projectDir, framework string, write bool) ([]runtimeAction, error) {
 	langType := scaffolding.LanguageNodeExpress
-	if framework == "fastify" {
+	files := nodeRuntimeFiles
+	switch framework {
+	case "fastify":
 		langType = scaffolding.LanguageNodeFastify
+	case "apollo":
+		// Apollo projects are Express projects that also serve /graphql
+		framework = "express"
+		files = append(append([]runtimeFile{}, nodeRuntimeFiles...), apolloRuntimeFiles...)
 	}
 	loader := templates.NewTemplateLoader(langType)
 	render := func(name string) (string, error) {
 		return loader.RenderTemplate(framework, name, &templates.TemplateData{Framework: framework})
 	}
-	return ensureRuntimeFiles(projectDir, nodeRuntimeFiles, render, write)
+	return ensureRuntimeFiles(projectDir, files, render, write)
 }
 
 // ensurePythonRuntimeFiles keeps the Python runtime files in projectDir current (see ensureRuntimeFiles)
@@ -95,6 +112,15 @@ func ensurePythonRuntimeFiles(projectDir string, write bool) ([]runtimeAction, e
 		return string(content), err
 	}
 	return ensureRuntimeFiles(projectDir, pythonRuntimeFiles, render, write)
+}
+
+// ensureGoRuntimeFiles keeps internal/upstream in projectDir current (see ensureRuntimeFiles)
+func ensureGoRuntimeFiles(projectDir string, write bool) ([]runtimeAction, error) {
+	render := func(name string) (string, error) {
+		content, err := templates.TemplateFS.ReadFile("go/upstream/" + name)
+		return string(content), err
+	}
+	return ensureRuntimeFiles(projectDir, goRuntimeFiles, render, write)
 }
 
 // ensureRuntimeFiles makes sure the runtime files in projectDir exist and match their version.

@@ -32,15 +32,21 @@ func createProjectDirectories(projectName string, langType scaffolding.LanguageT
 		// Node.js-specific directories with src/ structure
 		dirs = []string{
 			filepath.Join(projectName, "src"),
-			filepath.Join(projectName, "src", "routes"),
 			filepath.Join(projectName, "src", "middleware"),
-			filepath.Join(projectName, "src", "controllers"),
 			filepath.Join(projectName, "src", "services"),
 			filepath.Join(projectName, "src", "utils"),
-			filepath.Join(projectName, "src", "config"),
 			filepath.Join(projectName, "tests"),
 			filepath.Join(projectName, "tests", "unit"),
 			filepath.Join(projectName, "tests", "integration"),
+		}
+		if langType == scaffolding.LanguageNodeApollo {
+			// GraphQL instead of REST routes and controllers; no Swagger setup (src/config)
+			dirs = append(dirs, filepath.Join(projectName, "src", "graphql"))
+		} else {
+			dirs = append(dirs,
+				filepath.Join(projectName, "src", "routes"),
+				filepath.Join(projectName, "src", "controllers"),
+				filepath.Join(projectName, "src", "config"))
 		}
 	}
 
@@ -63,7 +69,7 @@ func createDependencyFilesWithOptions(projectName string, langType scaffolding.L
 	switch langType {
 	case scaffolding.LanguageGo:
 		return createGoModFile(projectName, framework)
-	case scaffolding.LanguageNodeExpress, scaffolding.LanguageNodeFastify:
+	case scaffolding.LanguageNodeExpress, scaffolding.LanguageNodeFastify, scaffolding.LanguageNodeApollo:
 		// package.json is rendered from package.json.tmpl together with the main file
 		return nil
 	case scaffolding.LanguagePythonFastAPI:
@@ -83,6 +89,8 @@ func createMainFileWithOptions(projectName string, langType scaffolding.Language
 		return createNodeExpressMainFileWithOptions(projectName, backendServs, opts)
 	case scaffolding.LanguageNodeFastify:
 		return createNodeFastifyMainFileWithOptions(projectName, backendServs, opts)
+	case scaffolding.LanguageNodeApollo:
+		return createNodeApolloMainFileWithOptions(projectName, backendServs, opts)
 	case scaffolding.LanguagePythonFastAPI:
 		return createFastAPIMainFile(projectName, opts)
 	default:

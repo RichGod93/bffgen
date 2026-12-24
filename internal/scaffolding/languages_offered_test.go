@@ -18,7 +18,7 @@ func TestOfferedLanguages(t *testing.T) {
 	if got := strings.Join(names, ", "); got != SupportedLanguageNames {
 		t.Errorf("SupportedLanguageNames = %q, offered languages are %q", SupportedLanguageNames, got)
 	}
-	for _, lang := range []LanguageType{LanguageNodeApollo, LanguageGoGqlgen} {
+	for _, lang := range []LanguageType{LanguageGoGqlgen} {
 		if IsValidLanguage(string(lang)) {
 			t.Errorf("%s should not be offered until it generates a project", lang)
 		}

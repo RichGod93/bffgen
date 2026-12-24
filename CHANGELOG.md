@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.15.0] - 2026-12-24
+
+### Added
+- GraphQL target: `bffgen init --lang nodejs-apollo` creates an Apollo Server 6 BFF on Express 5,
+  and `bffgen generate` builds its schema and resolvers from `bffgen.config.json`: GET endpoints as
+  `Query` fields, other methods as `Mutation` fields (path parameters as `ID!` arguments, plus
+  `query` and `input`), aggregates as fields with one sub-field per source and partial degradation.
+  Fields use the same runtime as the REST routes (per-backend timeout, retries, circuit breaker) and
+  report the same error codes. A present but invalid or expired token is rejected with HTTP 401;
+  `requiresAuth` and `roles` give `UNAUTHENTICATED` and `FORBIDDEN` field errors. Regeneration keeps
+  edited files, as for the REST targets. Per-endpoint `"graphql": { "field", "type" }` in the config
+  (schema updated). Needs Node.js 24.9+ (the generated Jest tests load the ESM-only Apollo Server
+  with VM modules). See `docs/GRAPHQL_SUPPORT.md`. Checked in CI with npm, pnpm and Yarn
+  (`test/e2e/graphql-checks.js`, `test/runtime/graphql.test.js`).
+- Go (experimental): timeouts, retries and circuit breakers. `bffgen generate` writes
+  `internal/upstream`, a runtime package using only the standard library, and the routes in
+  `main.go` proxy through it: one client per backend with a per-attempt timeout, retries for
+  GET/HEAD/OPTIONS, a circuit breaker, header allowlists and JSON errors (504 `UPSTREAM_TIMEOUT`,
+  503 `UPSTREAM_UNAVAILABLE`, 503 `CIRCUIT_OPEN` with `Retry-After`, 502 `UPSTREAM_ERROR`), the same
+  as the Node.js and Python targets. `bff.config.yaml` takes the per-backend `timeout`, `retries`
+  and `circuitBreaker` keys of `bffgen.config.json` (`settings.timeout` and `settings.retries` are
+  the defaults), and the server reads `PORT` and `<NAME>_URL`, `<NAME>_TIMEOUT`, ... at start-up.
+  Checked in CI with the routing and fault-tolerance part of `test/e2e/checks.js` for Chi, Echo and
+  Fiber projects. Go still has no auth, rate limiting or aggregation.
+
+### Changed
+- Go projects, on the next `bffgen generate` (see Added):
+  - Routes with path parameters work. They were registered as written (`/api/users/:id`), which
+    Chi does not match, so they answered 404 and the parameter never reached the backend.
+  - Failures are JSON 502/503/504 as above instead of a plain-text `502 Bad Gateway`, and a backend's
+    5xx body is no longer passed on.
+  - Only `Accept`, `Accept-Language`, `Authorization`, `Content-Type`, `If-Modified-Since` and
+    `If-None-Match` are forwarded (cookies and other headers were forwarded before), and only
+    `Cache-Control`, `Content-Type`, `ETag`, `Last-Modified` and `Location` are passed back.
+  - `settings.timeout` (written by `init` as `30s`) is now used. A `settings.retries: 0` written
+    by an older bffgen when saving the config turns retries off; remove it to get the default (2).
+  - HEAD requests are answered by the GET routes; the server has read and idle timeouts.
+  - `generate` refuses configs that would not compile or start (an unsupported method, a backend
+    path parameter not defined by `exposeAs`, a route defined twice) and needs `go.mod`.
+  - `requiresAuth` and `roles` are kept in `bff.config.yaml` (also by `convert`), but Go projects do
+    not enforce them yet; `generate` lists the endpoints that are not protected.
+- `bffgen convert`: backends are written in name order, and the resilience settings, `requiresAuth`
+  and `roles` are carried in both directions (YAML → JSON no longer writes fixed `timeout: 30000` and
+  `retries: 3`).
+- Runtime files of existing Express and Fastify projects are replaced on the next `bffgen generate`,
+  keeping your copies as `.bak`: `src/utils/upstream.js` (runtime 4: adds `request()`, which returns
+  a backend's answer instead of sending it) and `src/middleware/auth.js` (runtime 3: also exports
+  `tokenFrom`). Routes and behaviour are unchanged.
+- The old, unused Apollo templates (an unrelated design from earlier versions) are removed.
+
 ## [3.14.3] - 2026-12-23
 
 ### Changed
