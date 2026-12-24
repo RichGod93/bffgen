@@ -1,12 +1,12 @@
 {
   "name": "create-bff",
-  "version": "3.14.3",
+  "version": "3.15.0",
   "description": "Create a Backend-for-Frontend (BFF) service: npm create bff (runs bffgen init)",
   "bin": {
     "create-bff": "index.js"
   },
   "dependencies": {
-    "bffgen": "3.14.3"
+    "bffgen": "3.15.0"
   },
   "keywords": [
     "bff",
