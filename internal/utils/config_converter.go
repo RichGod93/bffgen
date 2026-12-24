@@ -82,10 +82,6 @@ func ConvertJSONToYAML(outputPath string) error {
 	}
 
 	fmt.Printf("📄 Converted bffgen.config.json → %s\n", outputPath)
-	if aggregates, _ := nodeConfig["aggregates"].([]interface{}); len(aggregates) > 0 {
-		fmt.Printf("⚠️  %d aggregate(s) were not converted; Go projects define aggregators differently\n", len(aggregates))
-		fmt.Println("   (see 'bffgen add-aggregator').")
-	}
 	return nil
 }
 
@@ -185,8 +181,87 @@ func convertGoConfigToNodeJS(config *types.BFFConfig) map[string]interface{} {
 	}
 
 	result["backends"] = backends
+	if aggregates := convertGoAggregatesToNodeJS(config.Aggregates); len(aggregates) > 0 {
+		result["aggregates"] = aggregates
+	}
 
 	return result
+}
+
+// convertGoAggregatesToNodeJS writes the aggregates of a Go config as bffgen.config.json holds them
+func convertGoAggregatesToNodeJS(list []types.Aggregate) []interface{} {
+	var aggregates []interface{}
+	for _, aggregate := range list {
+		entry := map[string]interface{}{"exposeAs": aggregate.ExposeAs}
+		if aggregate.Name != "" {
+			entry["name"] = aggregate.Name
+		}
+		if aggregate.Method != "" {
+			entry["method"] = aggregate.Method
+		}
+		if aggregate.RequiresAuth {
+			entry["requiresAuth"] = true
+		}
+		if len(aggregate.Roles) > 0 {
+			entry["roles"] = aggregate.Roles
+		}
+		sources := []interface{}{}
+		for _, source := range aggregate.Sources {
+			src := map[string]interface{}{"backend": source.Backend, "path": source.Path}
+			if source.As != "" {
+				src["as"] = source.As
+			}
+			if source.Required {
+				src["required"] = true
+			}
+			sources = append(sources, src)
+		}
+		entry["sources"] = sources
+		aggregates = append(aggregates, entry)
+	}
+	return aggregates
+}
+
+// convertNodeJSAggregatesToGo reads "aggregates" of bffgen.config.json into the Go config. Entries
+// are copied as written; generate validates them.
+func convertNodeJSAggregatesToGo(raw interface{}) []types.Aggregate {
+	list, _ := raw.([]interface{})
+	var aggregates []types.Aggregate
+	for _, a := range list {
+		entry, ok := a.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		aggregate := types.Aggregate{
+			Name:     getStringOrDefault(entry, "name", ""),
+			ExposeAs: getStringOrDefault(entry, "exposeAs", ""),
+			Method:   getStringOrDefault(entry, "method", ""),
+		}
+		aggregate.RequiresAuth, _ = entry["requiresAuth"].(bool)
+		if roles, ok := entry["roles"].([]interface{}); ok {
+			for _, r := range roles {
+				if role, ok := r.(string); ok {
+					aggregate.Roles = append(aggregate.Roles, role)
+				}
+			}
+		}
+		sources, _ := entry["sources"].([]interface{})
+		for _, s := range sources {
+			source, ok := s.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			src := types.AggregateSource{
+				Backend: getStringOrDefault(source, "backend", ""),
+				Path:    getStringOrDefault(source, "path", ""),
+				As:      getStringOrDefault(source, "as", ""),
+			}
+			src.Required, _ = source["required"].(bool)
+			aggregate.Sources = append(aggregate.Sources, src)
+		}
+		aggregates = append(aggregates, aggregate)
+	}
+	return aggregates
 }
 
 // convertNodeJSConfigToGo converts Node.js config structure to Go format
@@ -272,6 +347,7 @@ func convertNodeJSConfigToGo(nodeConfig map[string]interface{}) *types.BFFConfig
 			config.Services[serviceName] = service
 		}
 	}
+	config.Aggregates = convertNodeJSAggregatesToGo(nodeConfig["aggregates"])
 
 	return config
 }
