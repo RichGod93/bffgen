@@ -95,7 +95,8 @@ jobs:
           files: ./coverage.out
 
   # Generate real projects and check them end to end: lint, their own tests, a dependency
-  # audit, and the HTTP/fault-tolerance checks in test/e2e/checks.js against mock backends
+  # audit, the HTTP/fault-tolerance checks in test/e2e/checks.js against mock backends, and the
+  # metrics (metrics-checks.js); the tracing entries also run tracing.js (init --tracing)
   generated-projects:
     runs-on: ubuntu-latest
     needs: test
@@ -104,6 +105,8 @@ jobs:
       matrix:
         lang: [nodejs-express, nodejs-fastify, python-fastapi]
         pkg-manager: [npm]
+        # a dimension, so the tracing entries below are added as jobs of their own
+        tracing: [0]
         include:
           - { lang: nodejs-express, pkg-manager: pnpm }
           - { lang: nodejs-fastify, pkg-manager: pnpm }
@@ -117,7 +120,12 @@ jobs:
           - { lang: go-chi, pkg-manager: npm }
           - { lang: go-echo, pkg-manager: npm }
           - { lang: go-fiber, pkg-manager: npm }
-    name: generated-projects (${{ matrix.lang }}, ${{ matrix.pkg-manager }})
+          # init --tracing: the same checks plus trace propagation and export (tracing.js)
+          - { lang: nodejs-express, pkg-manager: npm, tracing: 1 }
+          - { lang: nodejs-fastify, pkg-manager: npm, tracing: 1 }
+          - { lang: nodejs-apollo, pkg-manager: npm, node: 24, tracing: 1 }
+          - { lang: python-fastapi, pkg-manager: npm, tracing: 1 }
+    name: generated-projects (${{ matrix.lang }}, ${{ matrix.pkg-manager }}${{ matrix.tracing && ', tracing' || '' }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -146,11 +154,12 @@ jobs:
         env:
           BFFGEN: ${{ runner.temp }}/bffgen
           PKG_MANAGER: ${{ matrix.pkg-manager }}
+          TRACING: ${{ matrix.tracing || 0 }}
         run: test/e2e/run.sh "${{ matrix.lang }}" "$RUNNER_TEMP/e2e"
 
       # Unit tests of the GraphQL runtime (src/utils/graphql.js) inside a generated Apollo project
       - name: GraphQL runtime tests
-        if: matrix.lang == 'nodejs-apollo' && matrix.pkg-manager == 'npm'
+        if: matrix.lang == 'nodejs-apollo' && matrix.pkg-manager == 'npm' && !matrix.tracing
         env:
           BFFGEN: ${{ runner.temp }}/bffgen
         run: test/runtime/run.sh "$RUNNER_TEMP/runtime"

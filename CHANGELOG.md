@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Prometheus metrics in generated Express, Fastify, Apollo and FastAPI BFFs, served on a port of
+  their own (`METRICS_PORT`, default 9464; never the public port). Request latency per route template
+  (`http_server_request_duration_seconds`) and per backend attempt
+  (`http_client_request_duration_seconds`), named after the OpenTelemetry HTTP semantic conventions;
+  backend calls by outcome (`bffgen_upstream_requests_total`: `ok`, `client_error`,
+  `UPSTREAM_TIMEOUT`, `UPSTREAM_UNAVAILABLE`, `UPSTREAM_ERROR`, `CIRCUIT_OPEN`); circuit breaker state
+  (`bffgen_circuit_breaker_state`); aggregate results (`bffgen_aggregate_responses_total`:
+  `complete`, `partial`, `failed`; Apollo labels them with the GraphQL field); process and runtime
+  metrics. `METRICS_ENABLED=false` turns them off; `METRICS_HOST` and `METRICS_PATH` are settable.
+  New runtime file `src/utils/metrics.js` (prom-client 15.1.3) or `utils/metrics.py`
+  (prometheus-client). See `docs/OBSERVABILITY.md`.
+- OpenTelemetry tracing with `bffgen init --tracing` (Node.js and FastAPI): a tracing file of the
+  user's (`src/tracing.js`, required first in `src/index.js`; `tracing.py`, set up from `main.py`)
+  with the HTTP, Express or Fastify (`@fastify/otel`), FastAPI and httpx instrumentations and an
+  OTLP/HTTP exporter. Active once `OTEL_EXPORTER_OTLP_ENDPOINT` is set; one client span per backend
+  attempt with `bff.backend` and `bff.attempt`; buffered spans are sent on shutdown; health checks are
+  not traced. Refused for Go.
+- Checked end to end in CI: `test/e2e/metrics-checks.js` scrapes every generated Node.js and FastAPI
+  project after the HTTP and fault-tolerance checks; `test/e2e/tracing.js` runs projects created with
+  `--tracing` against an OTLP receiver (new CI jobs for Express, Fastify, Apollo and FastAPI).
+
+### Changed
+- Generated routes forward the W3C trace headers `traceparent` and `tracestate` to backends, with or
+  without tracing, so a trace started before the BFF reaches the backends.
+- Runtime files updated by `bffgen generate` (the previous copies are kept as `.bak`): Node.js
+  `upstream.js` 5, `httpClient.js` 3, `circuit-breaker.js` 2, `graphql.js` 2; Python `upstream.py` 4,
+  `http_client.py` 2, `circuit_breaker.py` 2. `generate` adds the metrics runtime file and prints how
+  to turn metrics on in an existing project (install the client library, two lines in `src/index.js`
+  or `main.py`); it stops before writing anything if a file of the user's is at that path.
+- New projects' `bffgen.config.json` no longer has `features.monitoring`, which nothing read.
+
 ## [3.15.0] - 2026-12-24
 
 ### Added

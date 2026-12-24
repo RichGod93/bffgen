@@ -4,9 +4,11 @@
 //
 //   node test/e2e/tracing.js <app-dir> <node|apollo|python>
 //
-// The app needs a backend "users" with a public endpoint GET /api/users/:id -> /users/:id, which
-// Apollo projects serve as the Query field user(id) (USERS_URL points it at the backend started
-// here). Python apps need app-dir/.venv.
+// The app needs a backend "users" with an endpoint GET /api/users/:id -> /users/:id, which Apollo
+// projects serve as the Query field getUsers(id), as in fixtures.py (USERS_URL points it at the
+// backend started here). Requests carry a JWT signed with the JWT_SECRET the BFF is started with.
+// Python apps need app-dir/.venv.
+const crypto = require('node:crypto');
 const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -65,7 +67,7 @@ async function startBff(env) {
       ...process.env,
       NODE_ENV: 'production',
       ENVIRONMENT: 'production',
-      JWT_SECRET: 'tracing-check-secret-that-is-long-enough-for-production',
+      JWT_SECRET,
       PORT: String(port),
       METRICS_PORT: '0',
       LOG_LEVEL: 'warn',
@@ -100,15 +102,21 @@ async function stopBff(bff) {
   await new Promise(resolve => (bff.child.exitCode !== null ? resolve() : bff.child.once('exit', resolve)));
 }
 
-// Fetch user `id` through the BFF: REST, or the GraphQL field user(id) in Apollo projects
-async function getUser(bff, id, headers = {}) {
+const JWT_SECRET = 'tracing-check-secret-that-is-long-enough-for-production';
+const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+const unsigned = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ userId: 'u1', sub: 'u1', exp: Math.floor(Date.now() / 1000) + 600 })}`;
+const TOKEN = `${unsigned}.${crypto.createHmac('sha256', JWT_SECRET).update(unsigned).digest('base64url')}`;
+
+// Fetch user `id` through the BFF: REST, or the GraphQL field getUsers(id) in Apollo projects
+async function getUser(bff, id, extra = {}) {
+  const headers = { authorization: `Bearer ${TOKEN}`, ...extra };
   if (kind !== 'apollo') {
     return fetch(`${bff.url}/api/users/${id}`, { headers });
   }
   const res = await fetch(`${bff.url}/graphql`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({ query: `{ user(id: "${id}") }` })
+    body: JSON.stringify({ query: `{ getUsers(id: "${id}") }` })
   });
   const body = await res.json();
   return { status: body.errors ? 500 : res.status, text: async () => JSON.stringify(body) };

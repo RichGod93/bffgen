@@ -87,7 +87,7 @@ func TestInitApolloProject(t *testing.T) {
 		"src/utils/graphql.js", "src/utils/upstream.js", "tests/integration/graphql.test.js"} {
 		read(p)
 	}
-	if !strings.Contains(read("src/utils/graphql.js"), "bffgen:runtime 1") {
+	if !strings.Contains(read("src/utils/graphql.js"), "bffgen:runtime 2") {
 		t.Error("src/utils/graphql.js must carry its runtime marker")
 	}
 	if !strings.Contains(read(graphqlSchemaGeneratedFile), "status: String!") {

@@ -66,7 +66,8 @@ For `GET /api/users/42?fields=name&tag=a&tag=b` with the endpoint above, the bac
 - **Path parameters** are substituted and URL-encoded.
 - **The query string** is forwarded as received, so repeated keys and their order are kept.
 - **Request headers:** `authorization`, `accept`, `accept-language`, `if-none-match`,
-  `if-modified-since` and `x-request-id` (the caller's, or the framework's request id).
+  `if-modified-since`, `x-request-id` (the caller's, or the framework's request id), and the W3C
+  trace headers `traceparent` and `tracestate` ([tracing](OBSERVABILITY.md#tracing)).
   Cookies and other headers are not forwarded.
 - **The request body** is forwarded for every method except `GET` and `HEAD`.
 - **Responses below 500** are passed back unchanged: status, body, and the `content-type`,

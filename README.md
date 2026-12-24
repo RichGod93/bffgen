@@ -36,6 +36,9 @@ curl localhost:8080/health
   check, graceful shutdown; optional Dockerfile and CI workflow.
 - **Safe regeneration**: `bffgen generate` keeps files you edited (`--force` to overwrite, with a backup);
   same config, same output.
+- **Observability**: Prometheus metrics on a separate port (request latency per route, backend calls,
+  circuit breaker state, partial aggregates), and OpenTelemetry tracing with `init --tracing`
+  ([details](https://github.com/RichGod93/bffgen/blob/master/docs/OBSERVABILITY.md)).
 <!-- readme:end:features -->
 
 Go support is experimental (a Chi proxy server with timeouts, retries and circuit breakers; no auth yet;
@@ -181,6 +184,8 @@ cd my-go-bff && go mod tidy && go run .
 - **API Documentation** - Swagger UI at `/api-docs` for `docs/openapi.json`, the OpenAPI 3.0 document `bffgen generate` writes from the config (off in production unless `API_DOCS=true`)
 - **Structured Logging** - Winston (Express) or Pino (Fastify) with file rotation
 - **Resilient Routes** - Generated routes (Express, Fastify and FastAPI) forward path params and query strings, with per-backend timeouts, retries for idempotent requests, a circuit breaker, and 502/503/504 on backend failure ([Node.js](docs/NODEJS_ROUTES.md), [Python](docs/PYTHON_SUPPORT.md#what-generated-routes-do))
+- **Metrics** - Prometheus metrics on port 9464 (not the public port): request latency per route template, backend calls by outcome, circuit breaker state, aggregate results (Express, Fastify, Apollo, FastAPI; [details](docs/OBSERVABILITY.md))
+- **Tracing** - `bffgen init --tracing` adds OpenTelemetry tracing, active once `OTEL_EXPORTER_OTLP_ENDPOINT` is set; every project forwards `traceparent` to its backends ([details](docs/OBSERVABILITY.md#tracing))
 - **Aggregation Routes** - `"aggregates"` in the config combine several backends in one `GET` endpoint, called in parallel; an optional backend that fails leaves its data `null` (partial response) instead of failing the request (Express, Fastify and FastAPI; [details](docs/NODEJS_ROUTES.md#aggregates))
 - **CLI Flags** - Non-interactive mode with full customization
 

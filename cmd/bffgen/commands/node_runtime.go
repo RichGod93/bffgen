@@ -49,7 +49,7 @@ var nodeRuntimeFiles = []runtimeFile{
 
 // apolloRuntimeFiles are written, in addition to nodeRuntimeFiles, for Apollo (nodejs-apollo) projects
 var apolloRuntimeFiles = []runtimeFile{
-	{template: "graphql-runtime.js.tmpl", version: 1, path: filepath.Join("src", "utils", "graphql.js")},
+	{template: "graphql-runtime.js.tmpl", version: 2, path: filepath.Join("src", "utils", "graphql.js")},
 }
 
 // pythonRuntimeFiles are written by init and kept current by generate (templates under python/common)

@@ -173,6 +173,24 @@ test('server requests are recorded by route template; aggregates by result', asy
   assert.equal(await sample('bffgen_aggregate_responses_total', { aggregate: '/api/dash/:id', result: 'failed' }), 1);
 });
 
+test('GraphQL aggregates are counted by field', async () => {
+  const { aggregateResolver } = appRequire('./src/utils/graphql');
+  const a = upstream('m-gql');
+  const context = { user: null, userId: null, headers: {}, calls: new Map() };
+  const info = { parentType: { name: 'Query' }, fieldName: 'dash' };
+  const resolve = (failing, required) => aggregateResolver([
+    { as: 'a', upstream: a, path: '/a/:id', required: true },
+    { as: 'b', upstream: a, path: failing ? '/boom' : '/b/:id', required }
+  ], { params: ['id'] })(null, { id: '1' }, context, info);
+
+  await resolve(false, false);
+  await resolve(true, false);
+  await assert.rejects(resolve(true, true));
+  for (const result of ['complete', 'partial', 'failed']) {
+    assert.equal(await sample('bffgen_aggregate_responses_total', { aggregate: 'Query.dash', result }), 1, result);
+  }
+});
+
 test('unknown methods are reported as _OTHER', async (t) => {
   const app = express();
   app.use(metrics.expressMiddleware());

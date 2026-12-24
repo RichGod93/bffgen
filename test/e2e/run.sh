@@ -15,6 +15,9 @@
 # PYTHON   interpreter for the FastAPI virtualenv (default: python3)
 # AUDIT=0  skip npm audit / pip-audit (they need network access to the advisory databases)
 # PKG_MANAGER  npm (default), pnpm or yarn, for the Node.js targets (init --pkg-manager)
+# TRACING=1    Node.js and FastAPI: create the project with --tracing and run tracing.js as well
+#
+# Node.js and FastAPI BFFs also get metrics-checks.js, against their metrics port, after the HTTP checks.
 set -uo pipefail
 
 lang="${1:?usage: $0 <lang> <workdir>}"
@@ -38,7 +41,7 @@ step() {
 # production_login_404: a production server with a real secret doesn't serve the demo login
 production_login_404() {
   local p=$((port + 1)) pid code=000
-  PORT=$p NODE_ENV=production JWT_SECRET=0123456789abcdef0123456789abcdef01234567 node src/index.js & pid=$!
+  PORT=$p METRICS_PORT=0 NODE_ENV=production JWT_SECRET=0123456789abcdef0123456789abcdef01234567 node src/index.js & pid=$!
   for _ in $(seq 100); do curl -fs "localhost:$p/health" >/dev/null && break; sleep 0.2; done
   code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
     -d '{"email":"dev@example.com","password":"secret12"}' "localhost:$p/api/auth/login")
@@ -49,7 +52,7 @@ production_login_404() {
 # production_introspection_off: a production Apollo server refuses introspection and serves no Sandbox
 production_introspection_off() {
   local p=$((port + 2)) pid code=000 sandbox=000
-  PORT=$p NODE_ENV=production JWT_SECRET=0123456789abcdef0123456789abcdef01234567 node src/index.js & pid=$!
+  PORT=$p METRICS_PORT=0 NODE_ENV=production JWT_SECRET=0123456789abcdef0123456789abcdef01234567 node src/index.js & pid=$!
   for _ in $(seq 100); do curl -fs "localhost:$p/health" >/dev/null && break; sleep 0.2; done
   code=$(curl -s -o "$work/introspection.json" -w '%{http_code}' -X POST -H 'content-type: application/json' \
     -d '{"query":"{ __schema { queryType { name } } }"}' "localhost:$p/graphql")
@@ -75,6 +78,12 @@ case "$lang" in
   nodejs-*) init_flags=(--pkg-manager "$pm" --skip-install) ;;
   go-*) init_lang=go; init_flags=(--framework "${lang#go-}") ;;
 esac
+tracing="${TRACING:-0}"
+case "$lang" in
+  nodejs-*|python-fastapi) [ "$tracing" = 1 ] && init_flags+=(--tracing) ;;
+  *) tracing=0 ;;
+esac
+metrics_port=$((port + 3))
 # Node.js package manager commands; Yarn 4 runs through corepack (the release in "packageManager")
 yarn=(yarn); command -v corepack >/dev/null && yarn=(corepack yarn)
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -107,8 +116,9 @@ case "$lang" in
     step "production: refuses the .env.example placeholder secret" sh -c 'NODE_ENV=production JWT_SECRET=$(sed -n "s/^JWT_SECRET=//p" .env.example) node -e "require(\"./src/index\")" 2>&1 | grep "JWT_SECRET is a bffgen placeholder"'
     step "production: refuses a short JWT_SECRET" sh -c 'NODE_ENV=production JWT_SECRET=short node -e "require(\"./src/index\")" 2>&1 | grep "JWT_SECRET must be at least 32"'
     step "production: no demo login (404)" production_login_404
-    start=(env PORT="$port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
+    start=(env PORT="$port" METRICS_PORT="$metrics_port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
     export BFF_CHECKS=node
+    kind=node
     ;;
   nodejs-apollo)
     python3 -I "$here/fixtures.py" node bffgen.config.json
@@ -125,8 +135,9 @@ case "$lang" in
     step "production: no demo login (404)" production_login_404
     step "production: introspection and Sandbox off" production_introspection_off
     step "regeneration keeps an edited generated file" edited_generated_file_kept
-    start=(env PORT="$port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
+    start=(env PORT="$port" METRICS_PORT="$metrics_port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
     checks=graphql-checks.js
+    kind=apollo
     ;;
   python-fastapi)
     python3 -I "$here/fixtures.py" python bffgen.config.py.json
@@ -141,8 +152,9 @@ case "$lang" in
     fi
     step "production: refuses to start without JWT_SECRET" sh -c 'ENVIRONMENT=production JWT_SECRET= .venv/bin/python -c "import config" 2>&1 | grep "JWT_SECRET must be set"'
     step "production: refuses the .env placeholder secret" sh -c 'ENVIRONMENT=production .venv/bin/python -c "import config" 2>&1 | grep "JWT_SECRET is a bffgen placeholder"'
-    start=(env JWT_SECRET=testsecret .venv/bin/uvicorn main:app --port "$port" --log-level warning)
+    start=(env METRICS_PORT="$metrics_port" JWT_SECRET=testsecret .venv/bin/uvicorn main:app --port "$port" --log-level warning)
     export NO_ENCODED_SLASH=1 # Starlette decodes %2F before routing
+    kind=python
     ;;
   go-chi|go-echo|go-fiber)
     step "go mod tidy" go mod tidy
@@ -172,4 +184,10 @@ node "$here/mock.js" & mock=$!
 trap 'kill $mock $server 2>/dev/null' EXIT
 for _ in $(seq 100); do curl -fs "localhost:$port/health" >/dev/null && break; sleep 0.2; done
 node "$here/${checks:-checks.js}" "http://localhost:$port" || { status=1; echo "--- server log"; tail -n 40 "$work/server.log"; }
+if [ -n "${kind:-}" ]; then
+  node "$here/metrics-checks.js" "http://localhost:$port" "http://localhost:$metrics_port/metrics" "$kind" || status=1
+fi
+if [ "$tracing" = 1 ]; then
+  node "$here/tracing.js" "$work/app" "$kind" || status=1
+fi
 exit $status

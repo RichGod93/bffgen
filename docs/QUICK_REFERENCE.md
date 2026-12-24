@@ -81,6 +81,9 @@ bffgen doctor
 --skip-tests        Don't generate test files
 --skip-docs         Don't generate API docs
 
+# Observability (v3.16; metrics are always on, see docs/OBSERVABILITY.md)
+--tracing           OpenTelemetry tracing (Node.js, FastAPI), active once OTEL_EXPORTER_OTLP_ENDPOINT is set
+
 # Infrastructure (v2.0)
 --include-ci        Generate GitHub Actions workflow
 --include-docker    Generate Dockerfile and .dockerignore

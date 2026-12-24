@@ -10,7 +10,8 @@
  *   bffgen_upstream_requests_total        counter    bff_backend, outcome (ok, client_error, UPSTREAM_TIMEOUT,
  *                                                    UPSTREAM_UNAVAILABLE, UPSTREAM_ERROR, CIRCUIT_OPEN)
  *   bffgen_circuit_breaker_state          gauge      bff_backend, state (closed, open, half_open): 1 for the current one
- *   bffgen_aggregate_responses_total      counter    aggregate, result (complete, partial, failed)
+ *   bffgen_aggregate_responses_total      counter    aggregate (route template, or the GraphQL field such as
+ *                                                    Query.dashboard), result (complete, partial, failed)
  * and prom-client's process and Node.js runtime metrics. The first two follow the OpenTelemetry
  * HTTP semantic conventions (http.server.request.duration, http.client.request.duration).
  * http_route is the route template (/api/users/:id), never the requested path.
@@ -194,11 +195,12 @@ function recordBreakerState(backend, state) {
 }
 
 /**
- * Count an aggregate response: complete, partial or failed
+ * Count an aggregate response: complete, partial or failed. `source` is the request (its route
+ * template is the label) or the name to use, e.g. a GraphQL field.
  */
-function recordAggregate(req, result) {
+function recordAggregate(source, result) {
   if (enabled) {
-    aggregateResponses.inc({ aggregate: routeOf(req), result });
+    aggregateResponses.inc({ aggregate: typeof source === 'string' ? source : routeOf(source), result });
   }
 }
 

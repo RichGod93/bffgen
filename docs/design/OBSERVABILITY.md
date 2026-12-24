@@ -1,6 +1,6 @@
 # Design: metrics and tracing for generated BFFs, v3.16
 
-Status: accepted 2026-12-24, decisions 1–6 as recommended below. Steps 1 (Node metrics), 2 (Python metrics) and 3 (tracing) are implemented.
+Status: accepted 2026-12-24, decisions 1–6 as recommended below. Steps 1-4 are implemented (user guide: docs/OBSERVABILITY.md).
 
 ## Goal
 

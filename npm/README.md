@@ -54,6 +54,9 @@ Or install it globally (`npm install -g bffgen`, `pnpm add -g bffgen`), then run
   check, graceful shutdown; optional Dockerfile and CI workflow.
 - **Safe regeneration**: `bffgen generate` keeps files you edited (`--force` to overwrite, with a backup);
   same config, same output.
+- **Observability**: Prometheus metrics on a separate port (request latency per route, backend calls,
+  circuit breaker state, partial aggregates), and OpenTelemetry tracing with `init --tracing`
+  ([details](https://github.com/RichGod93/bffgen/blob/master/docs/OBSERVABILITY.md)).
 <!-- readme:end:features -->
 
 Go support is experimental (a Chi proxy server with CORS and a health check).
