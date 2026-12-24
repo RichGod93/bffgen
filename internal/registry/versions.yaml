@@ -127,7 +127,6 @@ python-fastapi:
   python-multipart: ">=0.0.34,<0.1.0"
   
   # Rate Limiting
-  slowapi: ">=0.1.10,<0.2.0"
   
   # HTTP Client
   httpx: ">=0.29.0,<0.30.0"

@@ -1,7 +1,7 @@
 """
 Behavioural tests for the Python runtime that generated FastAPI routes use
 (utils/upstream.py, services/http_client.py, utils/circuit_breaker.py, utils/authorize.py,
-utils/metrics.py; its tests need prometheus-client and are skipped without it).
+utils/metrics.py, its tests need prometheus-client and are skipped without it; utils/rate_limit.py).
 Run by TestPythonRuntime: python python_runtime_test.py <project-dir>
 """
 
@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from middleware.auth import require_authentication  # noqa: E402
 from utils.authorize import has_any_role, require_roles, user_roles  # noqa: E402
 from utils import metrics  # noqa: E402
+from utils.rate_limit import RateLimitMiddleware, client_key  # noqa: E402
 
 PROJECT_DIR = sys.path[0]
 
@@ -598,6 +599,89 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
         finally:
             del os.environ["METRICS_PORT"], os.environ["METRICS_HOST"]
             busy.server_close()
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def limited_app(clock, **options):
+    app = FastAPI()
+
+    @app.get("/health")
+    async def health():
+        return {"ok": True}
+
+    @app.get("/api/private")
+    async def private():
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=401, detail="no token")
+
+    @app.get("/api/x")
+    async def x():
+        return {"ok": True}
+
+    app.add_middleware(RateLimitMiddleware, clock=clock, **options)
+    return app
+
+
+class RateLimitTest(unittest.TestCase):
+    def test_limit_headers_and_window(self):
+        clock = Clock()
+        client = TestClient(limited_app(clock, limit=2, window=60))
+        first = client.get("/api/x")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.headers["ratelimit-policy"], "2;w=60")
+        self.assertEqual(first.headers["ratelimit-limit"], "2")
+        self.assertEqual(first.headers["ratelimit-remaining"], "1")
+        self.assertEqual(first.headers["ratelimit-reset"], "60")
+        clock.now += 20
+        # a 401 counts as a request
+        self.assertEqual(client.get("/api/private").status_code, 401)
+        over = client.get("/api/x")
+        self.assertEqual(over.status_code, 429)
+        self.assertEqual(over.headers["retry-after"], "40")
+        self.assertEqual(over.headers["ratelimit-remaining"], "0")
+        self.assertEqual(over.json()["code"], "RATE_LIMITED")
+        self.assertEqual(client.get("/health").status_code, 200)
+        self.assertNotIn("ratelimit-limit", client.get("/health").headers)
+        clock.now += 40
+        again = client.get("/api/x")
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.headers["ratelimit-remaining"], "1")
+
+    def test_disabled(self):
+        for options in ({"limit": 1, "enabled": False}, {"limit": 0}):
+            client = TestClient(limited_app(Clock(), **options))
+            for _ in range(3):
+                response = client.get("/api/x")
+                self.assertEqual(response.status_code, 200, options)
+                self.assertNotIn("ratelimit-limit", response.headers)
+
+    def test_clients_and_keys(self):
+        for host, want in {
+            "192.0.2.1": "192.0.2.1",
+            "::ffff:192.0.2.1": "192.0.2.1",
+            "2001:db8:aa:bb01::1": "2001:db8:aa:bb00::/56",
+            "fe80::1%eth0": "fe80::/56",
+            "testclient": "testclient",
+        }.items():
+            self.assertEqual(client_key({"client": (host, 1)}), want, host)
+        self.assertEqual(client_key({}), "")
+
+        clock = Clock()
+        middleware = RateLimitMiddleware(None, limit=1, window=60, clock=clock)
+        self.assertEqual(middleware.hit("a")[0], 1)
+        self.assertEqual(middleware.hit("b")[0], 1)
+        self.assertEqual(middleware.hit("a")[0], 2)
+        clock.now += 61
+        middleware.hit("c")
+        self.assertEqual(set(middleware.clients), {"c"}, "ended windows are dropped")
 
 
 class MetricsOffTest(unittest.TestCase):

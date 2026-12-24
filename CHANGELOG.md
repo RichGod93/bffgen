@@ -39,6 +39,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `main.py`); it stops before writing anything if a file of the user's is at that path.
 - New projects' `bffgen.config.json` no longer has `features.monitoring`, which nothing read.
 
+### Fixed
+- Fastify: rate limiting did not count requests that the routes' `authenticate` hook rejected (401),
+  so floods and token guessing without a valid token were never limited, and it did limit `/health`,
+  `/ready` and `/live`, so a probe could get 429. The limit is now checked in an application-wide
+  `onRequest` hook (before the routes' hooks) and skips the health checks. Existing projects: in
+  `src/index.js`, register `@fastify/rate-limit` with `global: false` and add the hook as in a new
+  project.
+- FastAPI: nothing was rate limited (the slowapi `Limiter` had no limits and no middleware), and
+  `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_ENABLED` were ignored. slowapi's middleware cannot be used
+  instead: it finds no routes included with `include_router` in current FastAPI (0.168), so it would
+  limit nothing either. New projects get `utils/rate_limit.py` (runtime file, pure ASGI, no
+  dependency) instead of slowapi, which they no longer install: `RATE_LIMIT_PER_MINUTE` per client per
+  minute on every route except `/health` and `/ready`, counted before routing (401s count), with
+  429, `Retry-After` and the same `RateLimit-*` headers as Express. Existing projects: `bffgen
+  generate` adds `utils/rate_limit.py`; replace the slowapi lines in `main.py` with the
+  `app.add_middleware(RateLimitMiddleware, ...)` call of a new project.
+- `test/e2e/run.sh` checks rate limiting for every target: a limit of 3, the fourth request without a
+  token gets 429 with `Retry-After`, and the health check still answers.
+
 ## [3.15.0] - 2026-12-24
 
 ### Added

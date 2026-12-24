@@ -151,7 +151,7 @@ cd my-go-bff && go mod tidy && go run .
 
 - **JWT Authentication** - Token validation with user context injection (Node.js, Python)
 - **Role-Based Access Control** - `"roles": ["admin"]` per endpoint: 403 without one of the roles (Express, Fastify, FastAPI; [details](docs/NODEJS_ROUTES.md#authentication-and-roles-rbac))
-- **Rate Limiting** - Built-in for Node.js and Python (in-memory store per instance)
+- **Rate Limiting** - Per client IP, in memory per instance: Express and Fastify `RATE_LIMIT` requests per 15 minutes (default 100), FastAPI `RATE_LIMIT_PER_MINUTE` (default 60); requests rejected with 401 count, health checks are not limited, 429 with `Retry-After` over the limit
 - **Security Headers** - Helmet, CSP, HSTS, XSS protection
 - **CORS Configuration** - Restrictive origins, credentials support
 - **Request Validation** - Size limits, content-type validation

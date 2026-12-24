@@ -60,6 +60,8 @@ var pythonRuntimeFiles = []runtimeFile{
 	// Added in 3.16; upstream.py and http_client.py import it
 	{template: "metrics.py.tmpl", version: 1, path: filepath.Join("utils", "metrics.py"), userIfUnmarked: true, required: true},
 	{template: "authorize.py.tmpl", version: 1, path: filepath.Join("utils", "authorize.py"), userIfUnmarked: true},
+	// Added in 3.16; main.py of new projects uses it (slowapi found no routes in current FastAPI)
+	{template: "rate_limit.py.tmpl", version: 1, path: filepath.Join("utils", "rate_limit.py"), userIfUnmarked: true},
 }
 
 // goRuntimeFiles are written and kept current by generate in Go projects (templates under go/)

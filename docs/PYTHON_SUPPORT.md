@@ -82,7 +82,7 @@ uvicorn main:app --reload
 | OpenAPI Docs | ✅ | Auto-generated interactive docs |
 | CORS Support | ✅ | Configurable CORS middleware |
 | JWT Auth | ✅ | JWT authentication middleware |
-| Rate Limiting | ✅ | Request rate limiting (slowapi) |
+| Rate Limiting | ✅ | Per client IP (`utils/rate_limit.py`): `RATE_LIMIT_PER_MINUTE` (default 60) on every route except `/health` and `/ready`, 401s included; 429 with `Retry-After` and `RateLimit-*` headers; `RATE_LIMIT_ENABLED=false` turns it off (since 3.16; before, nothing was limited) |
 | Logging | ✅ | Structured logging middleware |
 
 ### Advanced Features

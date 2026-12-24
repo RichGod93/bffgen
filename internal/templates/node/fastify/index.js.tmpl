@@ -73,10 +73,21 @@ async function buildApp() {
   // Rate limiting, per client IP, in memory (one process). For several instances, give
   // @fastify/rate-limit a shared store, e.g. `redis: new (require('ioredis'))(process.env.REDIS_URL)`
   // after adding ioredis to the dependencies.
+  // The limit is checked in an application-wide onRequest hook, which runs before the routes' own
+  // hooks: requests rejected by authenticate (401) count too. Health checks are not limited, so
+  // probes are never answered with 429.
   await fastify.register(require('@fastify/rate-limit'), {
+    global: false,
     max: parseInt(process.env.RATE_LIMIT) || 100,
     timeWindow: '15 minutes',
     cache: 10000
+  });
+  const rateLimit = fastify.rateLimit();
+  const UNLIMITED_ROUTES = new Set(['/health', '/ready', '/live']);
+  fastify.addHook('onRequest', async (request, reply) => {
+    if (!UNLIMITED_ROUTES.has(request.routeOptions.url)) {
+      await rateLimit(request, reply);
+    }
   });
 
   // Cookie support (COOKIE_SECRET is only needed for signed cookies)

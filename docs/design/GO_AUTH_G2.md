@@ -1,6 +1,6 @@
 # Design: Go auth, roles and rate limiting (Go parity step G2), v3.16
 
-Status: accepted 2026-12-24, decisions 1–6 as recommended. Step 1 (runtime) implemented.
+Status: accepted 2026-12-24, decisions 1–6 as recommended. Steps 1 (Go runtime) and 2 (rate limiting in Fastify and FastAPI) implemented.
 
 ## Goal
 
@@ -218,6 +218,24 @@ r.Group(func(r chi.Router) {
 - `TestGoRuntime` now builds both packages in one temporary module (`go mod tidy` fetches the JWT module),
   with tests in `testdata/go_runtime/<package>/`. Breaking HS256-only parsing or claim validation on
   purpose makes the expired, `nbf` and HS512 cases fail.
+
+## Implementation notes (step 2)
+
+- Fastify: `@fastify/rate-limit` appends its hook to each route's own `onRequest` list (in `onRoute`),
+  after `authenticate`. It is now registered with `global: false`, and `fastify.rateLimit()` runs in
+  an application-wide `onRequest` hook, which Fastify runs before route hooks. `/health`, `/ready`
+  and `/live` are skipped by route URL.
+- FastAPI: slowapi's middleware looks route handlers up in `app.routes`, and FastAPI 0.168 keeps the
+  routes of `include_router` inside `_IncludedRouter` entries. It found no handler for any generated
+  route and treated them all as exempt: turning on `default_limits` with `SlowAPIASGIMiddleware` still
+  limited nothing (checked in the e2e project). slowapi 0.1.10 is the latest release, so new projects
+  get `utils/rate_limit.py` instead: a pure ASGI middleware of about 100 lines, no dependency, with the
+  same semantics and headers as the Go limiter. It is a runtime file (`bffgen:runtime 1`), tested in
+  `python_runtime_test.py`. slowapi is no longer installed in new projects.
+- The e2e step (`rate_limited` in `run.sh`) starts a second server with a limit of 3 and expects
+  three answers that are not 429 (401 without a token; Apollo answers 200 with an `UNAUTHENTICATED`
+  error), then 429 with `Retry-After`, and `/health` 200. The main servers get a very high limit,
+  as the evaluation harness does (`RATE_LIMIT=1000000000`).
 
 ## Decisions for review
 

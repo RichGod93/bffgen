@@ -1,0 +1,129 @@
+"""
+Rate limiting per client IP, in memory (one process)
+
+Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when bffgen ships a
+newer version and keeps your previous copy as rate_limit.py.bak.
+
+RateLimitMiddleware is pure ASGI middleware. It runs before routing, so requests that
+authentication rejects (401) count too. Each client may send `limit` requests per `window`
+seconds; a client's window starts with its first request. Paths in `exempt` (the health checks)
+are never limited. Responses carry the RateLimit-Policy, RateLimit-Limit, RateLimit-Remaining
+and RateLimit-Reset headers (IETF draft 6, as the Express target); a client over the limit gets
+429 Too Many Requests with Retry-After and {"error", "message", "code": "RATE_LIMITED"}.
+
+The client is the connection's address: an IPv4-mapped IPv6 address counts as its IPv4 address,
+and other IPv6 addresses are grouped by /56. Behind a reverse proxy every client has the proxy's
+address; pass `key` to identify clients another way. With several worker processes, each counts
+its own requests.
+"""
+
+import ipaddress
+import json
+import math
+import time
+from typing import Any, Awaitable, Callable, Dict, Iterable, MutableMapping, Tuple
+
+Scope = MutableMapping[str, Any]
+Message = MutableMapping[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
+ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
+
+CODE_RATE_LIMITED = "RATE_LIMITED"
+
+
+def client_key(scope: Scope) -> str:
+    """Rate-limit key of a request: its client IP, IPv6 addresses by /56"""
+    client = scope.get("client")
+    host = client[0] if client else ""
+    try:
+        address = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return host
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.IPv6Network(f"{address}/56", strict=False))
+    return str(address)
+
+
+class RateLimitMiddleware:
+    """ASGI middleware limiting the requests of each client (see the module docstring)"""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        limit: int = 60,
+        window: float = 60.0,
+        enabled: bool = True,
+        exempt: Iterable[str] = ("/health", "/ready"),
+        key: Callable[[Scope], str] = client_key,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.app = app
+        self.limit = limit
+        self.window = window
+        self.enabled = enabled and limit > 0
+        self.exempt = frozenset(exempt)
+        self.key = key
+        self.clock = clock
+        self.policy = f"{limit};w={math.ceil(window)}"
+        # client -> (window start, count); ended windows are dropped once per window
+        self.clients: Dict[str, Tuple[float, int]] = {}
+        self.next_sweep = 0.0
+
+    def hit(self, client: str) -> Tuple[int, float]:
+        """Count a request of client; return its count in the window and the seconds left"""
+        now = self.clock()
+        if now >= self.next_sweep:
+            self.clients = {k: v for k, v in self.clients.items() if now - v[0] < self.window}
+            self.next_sweep = now + self.window
+        start, count = self.clients.get(client, (now, 0))
+        if now - start >= self.window:
+            start, count = now, 0
+        count += 1
+        self.clients[client] = (start, count)
+        return count, start + self.window - now
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self.enabled or scope.get("path") in self.exempt:
+            await self.app(scope, receive, send)
+            return
+        count, reset = self.hit(self.key(scope))
+        reset_seconds = str(max(0, math.ceil(reset)))
+        headers = [
+            (b"ratelimit-policy", self.policy.encode()),
+            (b"ratelimit-limit", str(self.limit).encode()),
+            (b"ratelimit-remaining", str(max(0, self.limit - count)).encode()),
+            (b"ratelimit-reset", reset_seconds.encode()),
+        ]
+        if count > self.limit:
+            body = json.dumps(
+                {
+                    "error": "Too Many Requests",
+                    "message": "Too many requests, please try again later.",
+                    "code": CODE_RATE_LIMITED,
+                }
+            ).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 429,
+                    "headers": headers
+                    + [
+                        (b"retry-after", reset_seconds.encode()),
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message = dict(message)
+                message["headers"] = list(message.get("headers", [])) + headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

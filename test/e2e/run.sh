@@ -62,6 +62,32 @@ production_introspection_off() {
   [ "$code" = 400 ] && grep -q "introspection is not allowed" "$work/introspection.json" && [ "$sandbox" != 200 ]
 }
 
+# rate_limited <env...> -- <command...>: a server started with a limit of 3 (the env given) answers
+# requests without a token with 429 and Retry-After once over the limit, counting the 401s before
+# it; its health check still answers 200
+rate_limited() {
+  local p=$((port + 4)) pid codes="" code retry health env=()
+  while [ "$1" != -- ]; do env+=("$1"); shift; done; shift
+  env PORT=$p METRICS_PORT=0 JWT_SECRET=testsecret "${env[@]}" "$@" --port "$p" >"$work/ratelimit.log" 2>&1 & pid=$!
+  for _ in $(seq 100); do curl -fs "localhost:$p/health" >/dev/null && break; sleep 0.2; done
+  for _ in 1 2 3 4; do
+    if [ "$kind" = apollo ]; then
+      code=$(curl -s -o /dev/null -D "$work/ratelimit.headers" -w '%{http_code}' -X POST -H 'content-type: application/json' \
+        -d '{"query":"{ getUsers(id: \"42\") }"}' "localhost:$p/graphql")
+    else
+      code=$(curl -s -o /dev/null -D "$work/ratelimit.headers" -w '%{http_code}' "localhost:$p/api/users/42")
+    fi
+    codes="$codes $code"
+  done
+  retry=$(tr -d '\r' <"$work/ratelimit.headers" | sed -n 's/^[Rr]etry-[Aa]fter: *//p')
+  health=$(curl -s -o /dev/null -w '%{http_code}' "localhost:$p/health")
+  kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  echo "statuses:$codes; Retry-After: $retry; health: $health"
+  # shellcheck disable=SC2086 # split the statuses into $1..$4
+  set -- $codes
+  [ "$1" != 429 ] && [ "$2" != 429 ] && [ "$3" != 429 ] && [ "$4" = 429 ] && [ -n "$retry" ] && [ "$health" = 200 ]
+}
+
 # edited_generated_file_kept: an edited generated file survives `bffgen generate`
 edited_generated_file_kept() {
   local file=src/graphql/resolvers.generated.js
@@ -116,9 +142,10 @@ case "$lang" in
     step "production: refuses the .env.example placeholder secret" sh -c 'NODE_ENV=production JWT_SECRET=$(sed -n "s/^JWT_SECRET=//p" .env.example) node -e "require(\"./src/index\")" 2>&1 | grep "JWT_SECRET is a bffgen placeholder"'
     step "production: refuses a short JWT_SECRET" sh -c 'NODE_ENV=production JWT_SECRET=short node -e "require(\"./src/index\")" 2>&1 | grep "JWT_SECRET must be at least 32"'
     step "production: no demo login (404)" production_login_404
-    start=(env PORT="$port" METRICS_PORT="$metrics_port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
-    export BFF_CHECKS=node
     kind=node
+    step "rate limit: 429 once over the limit, 401s counted, health not limited" rate_limited RATE_LIMIT=3 NODE_ENV=test -- node src/index.js
+    start=(env PORT="$port" METRICS_PORT="$metrics_port" RATE_LIMIT=1000000 JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
+    export BFF_CHECKS=node
     ;;
   nodejs-apollo)
     python3 -I "$here/fixtures.py" node bffgen.config.json
@@ -135,9 +162,10 @@ case "$lang" in
     step "production: no demo login (404)" production_login_404
     step "production: introspection and Sandbox off" production_introspection_off
     step "regeneration keeps an edited generated file" edited_generated_file_kept
-    start=(env PORT="$port" METRICS_PORT="$metrics_port" JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
-    checks=graphql-checks.js
     kind=apollo
+    step "rate limit: 429 once over the limit, health not limited" rate_limited RATE_LIMIT=3 NODE_ENV=test -- node src/index.js
+    start=(env PORT="$port" METRICS_PORT="$metrics_port" RATE_LIMIT=1000000 JWT_SECRET=testsecret NODE_ENV=test node src/index.js)
+    checks=graphql-checks.js
     ;;
   python-fastapi)
     python3 -I "$here/fixtures.py" python bffgen.config.py.json
@@ -152,9 +180,10 @@ case "$lang" in
     fi
     step "production: refuses to start without JWT_SECRET" sh -c 'ENVIRONMENT=production JWT_SECRET= .venv/bin/python -c "import config" 2>&1 | grep "JWT_SECRET must be set"'
     step "production: refuses the .env placeholder secret" sh -c 'ENVIRONMENT=production .venv/bin/python -c "import config" 2>&1 | grep "JWT_SECRET is a bffgen placeholder"'
-    start=(env METRICS_PORT="$metrics_port" JWT_SECRET=testsecret .venv/bin/uvicorn main:app --port "$port" --log-level warning)
-    export NO_ENCODED_SLASH=1 # Starlette decodes %2F before routing
     kind=python
+    step "rate limit: 429 once over the limit, 401s counted, health not limited" rate_limited RATE_LIMIT_PER_MINUTE=3 -- .venv/bin/uvicorn main:app --log-level warning
+    start=(env METRICS_PORT="$metrics_port" RATE_LIMIT_PER_MINUTE=1000000 JWT_SECRET=testsecret .venv/bin/uvicorn main:app --port "$port" --log-level warning)
+    export NO_ENCODED_SLASH=1 # Starlette decodes %2F before routing
     ;;
   go-chi|go-echo|go-fiber)
     step "go mod tidy" go mod tidy
