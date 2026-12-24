@@ -138,3 +138,72 @@ func TestPrintNodeMetricsHint(t *testing.T) {
 		t.Errorf("hint printed although prom-client is installed:\n%s", out)
 	}
 }
+
+func TestPythonInit_Metrics(t *testing.T) {
+	app := initNodeProject(t, scaffolding.LanguagePythonFastAPI, "fastapi")
+	read := func(p string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(app, filepath.FromSlash(p)))
+		if err != nil {
+			t.Fatalf("expected %s: %v", p, err)
+		}
+		return string(data)
+	}
+	if !strings.Contains(read("requirements.txt"), "prometheus-client>=0.27.0,<1.0.0") {
+		t.Error("requirements.txt lacks prometheus-client")
+	}
+	if !strings.Contains(read("utils/metrics.py"), "bffgen:runtime 1") {
+		t.Error("utils/metrics.py lacks its runtime marker")
+	}
+	main := read("main.py")
+	for _, want := range []string{"from utils import metrics", "app.add_middleware(metrics.MetricsMiddleware)",
+		"metrics_server = metrics.start_server()", "metrics.stop_server(metrics_server)"} {
+		if !strings.Contains(main, want) {
+			t.Errorf("main.py lacks %q", want)
+		}
+	}
+	// The metrics middleware is added last, so it is the outermost one
+	if strings.Index(main, "app.add_middleware(metrics.MetricsMiddleware)") < strings.Index(main, "CORSMiddleware,") {
+		t.Error("MetricsMiddleware must be added after CORSMiddleware")
+	}
+	if !strings.Contains(read("tests/conftest.py"), `os.environ.setdefault("METRICS_PORT", "0")`) {
+		t.Error("tests must not open the metrics server on its default port")
+	}
+}
+
+func TestEnsurePythonRuntimeFiles_UserMetricsFile(t *testing.T) {
+	dir := t.TempDir()
+	mine := filepath.Join(dir, "utils", "metrics.py")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("MINE = True\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensurePythonRuntimeFiles(dir, true); err == nil || !strings.Contains(err.Error(), filepath.Join("utils", "metrics.py")) {
+		t.Fatalf("want an error naming utils/metrics.py, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "utils", "upstream.py")); !os.IsNotExist(err) {
+		t.Error("runtime files were written although metrics.py is the user's")
+	}
+}
+
+func TestPrintPythonMetricsHint(t *testing.T) {
+	created := []runtimeAction{{Path: filepath.Join("utils", "metrics.py"), Action: "created"}}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte("fastapi>=0.168.1,<1.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := captureOutput(func() { printPythonMetricsHint(dir, created, true) })
+	for _, want := range []string{"prometheus-client>=0.27.0,<1.0.0", "app.add_middleware(metrics.MetricsMiddleware)", "metrics.start_server()"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("hint lacks %q:\n%s", want, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte("prometheus-client>=0.27.0,<1.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := captureOutput(func() { printPythonMetricsHint(dir, created, true) }); out != "" {
+		t.Errorf("hint printed although prometheus-client is a requirement:\n%s", out)
+	}
+}

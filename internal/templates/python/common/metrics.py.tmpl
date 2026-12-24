@@ -1,0 +1,272 @@
+"""
+Prometheus metrics
+Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+bffgen ships a newer version and keeps your previous copy as metrics.py.bak.
+
+Records, with prometheus-client:
+  http_server_request_duration_seconds  histogram  http_request_method, http_route, http_response_status_code
+  http_client_request_duration_seconds  histogram  bff_backend, http_request_method, http_response_status_code,
+                                                   error_type (one sample per attempt, retries included)
+  bffgen_upstream_requests_total        counter    bff_backend, outcome (ok, client_error, UPSTREAM_TIMEOUT,
+                                                   UPSTREAM_UNAVAILABLE, UPSTREAM_ERROR, CIRCUIT_OPEN)
+  bffgen_circuit_breaker_state          gauge      bff_backend, state (closed, open, half_open): 1 for the current one
+  bffgen_aggregate_responses_total      counter    aggregate, result (complete, partial, failed)
+and the platform and garbage collector metrics of prometheus-client, plus process metrics on Linux. The first two follow
+the OpenTelemetry HTTP semantic conventions (http.server.request.duration, http.client.request.duration).
+http_route is the route template (/api/users/{id}), never the requested path.
+
+They are served in the Prometheus text format on a port of their own, not on the public one:
+  METRICS_ENABLED  false turns metrics off (default true)
+  METRICS_PORT     default 9464
+  METRICS_HOST     interface to listen on (default 0.0.0.0)
+  METRICS_PATH     default /metrics
+The server runs in a thread of the application process, so run one process per container or
+pod (uvicorn without --workers); several workers would each count only their own requests.
+Without the prometheus-client package every function here does nothing, so the rest of the
+runtime works the same in projects that don't install it.
+
+Add metrics of your own to `registry`:
+    Counter("orders", "Orders placed", registry=registry)
+"""
+
+import logging
+import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Awaitable, Callable, MutableMapping, Optional
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+
+try:
+    import prometheus_client as client
+except ImportError:  # metrics are optional
+    client = None  # type: ignore[assignment]
+
+logger = logging.getLogger(__name__)
+
+# METRICS_* in .env count too; real environment variables win
+load_dotenv()
+
+ENABLED = client is not None and os.environ.get("METRICS_ENABLED", "true").strip().lower() not in (
+    "false",
+    "0",
+    "no",
+    "off",
+)
+
+# Boundaries recommended for http.server.request.duration and http.client.request.duration
+DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10)
+
+# Other methods are reported as _OTHER, so clients cannot create new series at will
+KNOWN_METHODS = {
+    "CONNECT",
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT",
+    "QUERY",
+    "TRACE",
+}
+
+BREAKER_STATES = {"CLOSED": "closed", "OPEN": "open", "HALF_OPEN": "half_open"}
+
+registry: Any = None
+if ENABLED:
+    registry = client.CollectorRegistry()
+    client.ProcessCollector(registry=registry)
+    client.PlatformCollector(registry=registry)
+    client.GCCollector(registry=registry)
+
+    _server_duration = client.Histogram(
+        "http_server_request_duration_seconds",
+        "Duration of HTTP server requests.",
+        ["http_request_method", "http_route", "http_response_status_code"],
+        buckets=DURATION_BUCKETS,
+        registry=registry,
+    )
+    _client_duration = client.Histogram(
+        "http_client_request_duration_seconds",
+        "Duration of HTTP requests to backends, one sample per attempt.",
+        ["bff_backend", "http_request_method", "http_response_status_code", "error_type"],
+        buckets=DURATION_BUCKETS,
+        registry=registry,
+    )
+    _upstream_requests = client.Counter(
+        "bffgen_upstream_requests",
+        "Backend calls by outcome, counted once per call after retries.",
+        ["bff_backend", "outcome"],
+        registry=registry,
+    )
+    _breaker_state = client.Gauge(
+        "bffgen_circuit_breaker_state",
+        "Circuit breaker state per backend: 1 for the current state, 0 for the others.",
+        ["bff_backend", "state"],
+        registry=registry,
+    )
+    _aggregate_responses = client.Counter(
+        "bffgen_aggregate_responses",
+        "Aggregate responses: complete, partial (an optional source failed) or failed.",
+        ["aggregate", "result"],
+        registry=registry,
+    )
+
+
+def _method_label(method: str) -> str:
+    upper = (method or "").upper()
+    return upper if upper in KNOWN_METHODS else "_OTHER"
+
+
+def route_of(scope: MutableMapping[str, Any]) -> str:
+    """Route template of a request (its ASGI scope), or "" when it matched no route"""
+    path = getattr(scope.get("route"), "path", None)
+    return path if isinstance(path, str) else ""
+
+
+Scope = MutableMapping[str, Any]
+Message = MutableMapping[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
+ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
+
+
+class MetricsMiddleware:
+    """
+    ASGI middleware recording http_server_request_duration_seconds. Add it last, after the
+    other middleware, so it is the outermost one and times all of them:
+        app.add_middleware(MetricsMiddleware)
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if not ENABLED or scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        start = time.perf_counter()
+        status = 500  # an exception that escapes the app becomes a 500 further out
+
+        async def send_and_record_status(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_and_record_status)
+        finally:
+            _server_duration.labels(
+                http_request_method=_method_label(scope.get("method", "")),
+                http_route=route_of(scope),
+                http_response_status_code=str(status),
+            ).observe(time.perf_counter() - start)
+
+
+def record_attempt(
+    backend: str, method: str, status: Optional[int], error_type: str, start: float
+) -> None:
+    """
+    Record one attempt of a backend request (services/http_client.py). `status` is the backend's,
+    None when there was no response; `error_type` is the outcome code of a failed attempt, ""
+    otherwise; `start` is time.perf_counter() when the attempt started.
+    """
+    if ENABLED:
+        _client_duration.labels(
+            bff_backend=backend,
+            http_request_method=_method_label(method),
+            http_response_status_code="" if status is None else str(status),
+            error_type=error_type,
+        ).observe(time.perf_counter() - start)
+
+
+def record_call(backend: str, outcome: str) -> None:
+    """Count a backend call by its outcome: ok, client_error, or the failure code"""
+    if ENABLED:
+        _upstream_requests.labels(bff_backend=backend, outcome=outcome).inc()
+
+
+def record_breaker_state(backend: str, state: str) -> None:
+    """Set a backend's circuit breaker state: CLOSED, OPEN or HALF_OPEN"""
+    if ENABLED:
+        for name, label in BREAKER_STATES.items():
+            _breaker_state.labels(bff_backend=backend, state=label).set(1 if name == state else 0)
+
+
+def record_aggregate(scope: Scope, result: str) -> None:
+    """Count an aggregate response: complete, partial or failed"""
+    if ENABLED:
+        _aggregate_responses.labels(aggregate=route_of(scope), result=result).inc()
+
+
+def start_server() -> Optional[ThreadingHTTPServer]:
+    """
+    Serve the registry on METRICS_PORT in a background thread. Returns the server, or None when
+    metrics are off or the port can't be opened (that is logged; the BFF itself keeps running).
+    """
+    if not ENABLED:
+        return None
+    port = int(os.environ.get("METRICS_PORT") or 9464)
+    host = os.environ.get("METRICS_HOST") or "0.0.0.0"
+    metrics_path = os.environ.get("METRICS_PATH") or "/metrics"
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+        def _serve(self, with_body: bool) -> None:
+            if urlsplit(self.path).path != metrics_path:
+                self.send_response(404)
+                self.send_header("content-type", "text/plain")
+                self.end_headers()
+                if with_body:
+                    self.wfile.write(b"Not Found\n")
+                return
+            try:
+                # Prometheus text format, or OpenMetrics when the scraper asks for it
+                encoder, content_type = client.exposition.choose_encoder(
+                    self.headers.get("accept", "")
+                )
+                body = encoder(registry)
+            # A failing collector must not stop the metrics thread
+            except Exception as error:  # noqa: BLE001
+                logger.error(f"Collecting metrics failed: {error}")
+                self.send_response(500)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("content-type", content_type)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            if with_body:
+                self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            self._serve(True)
+
+        def do_HEAD(self) -> None:
+            self._serve(False)
+
+    try:
+        server = ThreadingHTTPServer((host, port), Handler)
+    except OSError as error:
+        logger.error(
+            f"Metrics server on port {port} failed: {error}; the BFF keeps running without it"
+        )
+        return None
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, name="metrics", daemon=True).start()
+    logger.info(f"Metrics: http://{host}:{server.server_address[1]}{metrics_path}")
+    return server
+
+
+def stop_server(server: Optional[ThreadingHTTPServer]) -> None:
+    """Stop a server returned by start_server()"""
+    if server is not None:
+        server.shutdown()
+        server.server_close()

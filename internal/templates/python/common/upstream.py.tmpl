@@ -1,6 +1,6 @@
 """
 Upstream proxy runtime
-Managed by bffgen (bffgen:runtime 3). `bffgen generate` replaces this file when
+Managed by bffgen (bffgen:runtime 4). `bffgen generate` replaces this file when
 bffgen ships a newer version and keeps your previous copy as upstream.py.bak.
 
 Generated routers call create_upstream(...).proxy(request, method, path) to forward a
@@ -30,6 +30,9 @@ A failed source that is not required leaves its data null (partial response, sen
 Cache-Control: no-store). A failed required source, or every source failing, fails the whole
 aggregate the same way as a proxied route: 502/503/504 as above, or the backend's 4xx passed
 through. When several sources decide the response, the first one in config order wins.
+
+Backend calls, circuit breaker states and aggregate results are recorded as Prometheus
+metrics (utils/metrics.py).
 """
 
 import asyncio
@@ -45,7 +48,8 @@ from dotenv import load_dotenv
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
-from services.http_client import HttpClient, UpstreamError
+from services.http_client import HttpClient, HttpError, UpstreamError
+from utils import metrics
 from utils.circuit_breaker import CircuitBreaker, CircuitOpenError
 
 logger = logging.getLogger(__name__)
@@ -179,13 +183,33 @@ class Upstream:
                 ),
                 timeout=_env_number(f"{env_key}_CIRCUIT_RESET_TIMEOUT", breaker_config.get("resetTimeout", 30000))
                 / 1000,
+                on_state_change=lambda state: metrics.record_breaker_state(name, state),
             )
+            metrics.record_breaker_state(name, self.breaker.state.name)
+
+    async def _call(self, func: Any, *args: Any, **kwargs: Any) -> Any:
+        """Call func through the circuit breaker (if any) and count the call by its outcome"""
+        try:
+            if self.breaker is None:
+                result = await func(*args, **kwargs)
+            else:
+                result = await self.breaker.call(func, *args, **kwargs)
+        except HttpError:
+            metrics.record_call(self.name, "client_error")
+            raise
+        except (UpstreamError, CircuitOpenError) as error:
+            metrics.record_call(self.name, error.code)
+            raise
+        except Exception:
+            metrics.record_call(self.name, "error")
+            raise
+        status = getattr(result, "status_code", None)
+        metrics.record_call(self.name, "client_error" if isinstance(status, int) and status >= 400 else "ok")
+        return result
 
     async def send(self, path: str, method: str, headers: Mapping[str, str], content: Optional[bytes]):
         """Send a request to the backend through the circuit breaker"""
-        if self.breaker is None:
-            return await self.client.send(path, method=method, headers=headers, content=content)
-        return await self.breaker.call(self.client.send, path, method=method, headers=headers, content=content)
+        return await self._call(self.client.send, path, method=method, headers=headers, content=content)
 
     async def request(
         self, method: str, path: str, json_body: Any = None, headers: Optional[Mapping[str, str]] = None
@@ -194,11 +218,7 @@ class Upstream:
         Call the backend through the circuit breaker and return the parsed body.
         Raises HttpError (4xx), UpstreamError or CircuitOpenError.
         """
-        if self.breaker is None:
-            return await self.client.request(path, method=method, headers=headers, json_body=json_body)
-        return await self.breaker.call(
-            self.client.request, path, method=method, headers=headers, json_body=json_body
-        )
+        return await self._call(self.client.request, path, method=method, headers=headers, json_body=json_body)
 
     async def proxy(self, request: Request, method: str, path: str) -> Response:
         """
@@ -305,6 +325,7 @@ async def aggregate(request: Request, sources: Sequence[Source]) -> Response:
     all_failed = not any(result.ok for result in results)
     for source, result in zip(sources, results):
         if not result.ok and (source.required or all_failed):
+            metrics.record_aggregate(request.scope, "failed")
             if result.error is not None:
                 return error_response(result.error)
             return _pass_through(result.response, request.method)
@@ -320,7 +341,9 @@ async def aggregate(request: Request, sources: Sequence[Source]) -> Response:
             status = "UPSTREAM_CLIENT_ERROR"
         content["sources"][source.key] = status
     # A partial response must not be cached as if it were complete
-    response_headers = {} if all(result.ok for result in results) else {"cache-control": "no-store"}
+    complete = all(result.ok for result in results)
+    response_headers = {} if complete else {"cache-control": "no-store"}
+    metrics.record_aggregate(request.scope, "complete" if complete else "partial")
     return JSONResponse(content=content, headers=response_headers)
 
 

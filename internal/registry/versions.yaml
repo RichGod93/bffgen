@@ -124,6 +124,9 @@ python-fastapi:
   
   # Environment
   python-dotenv: ">=1.2.4,<2.0.0"
+
+  # Prometheus metrics (utils/metrics.py)
+  prometheus-client: ">=0.27.0,<1.0.0"
   
   # Dev Dependencies
   pytest: ">=9.2.0,<10.0.0"

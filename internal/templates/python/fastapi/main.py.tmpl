@@ -19,6 +19,7 @@ from slowapi.util import get_remote_address
 
 from config import settings
 from routers import include_routers
+from utils import metrics
 from utils.logger import setup_logger
 from utils.upstream import close_upstreams
 
@@ -30,7 +31,10 @@ limiter = Limiter(key_func=get_remote_address)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Prometheus metrics, served on METRICS_PORT (9464) rather than the public port (utils/metrics.py)
+    metrics_server = metrics.start_server()
     yield
+    metrics.stop_server(metrics_server)
     # Close connections to backend services
     await close_upstreams()
 
@@ -83,6 +87,10 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Request-ID"],
 )
+
+# Request duration per route template, recorded for every response (added last, so it is the
+# outermost middleware and times the others)
+app.add_middleware(metrics.MetricsMiddleware)
 
 
 # Health check endpoint

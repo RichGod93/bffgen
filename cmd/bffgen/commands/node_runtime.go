@@ -54,9 +54,11 @@ var apolloRuntimeFiles = []runtimeFile{
 
 // pythonRuntimeFiles are written by init and kept current by generate (templates under python/common)
 var pythonRuntimeFiles = []runtimeFile{
-	{template: "upstream.py.tmpl", version: 3, path: filepath.Join("utils", "upstream.py")},
-	{template: "http_client.py.tmpl", version: 1, path: filepath.Join("services", "http_client.py")},
-	{template: "circuit_breaker.py.tmpl", version: 1, path: filepath.Join("utils", "circuit_breaker.py")},
+	{template: "upstream.py.tmpl", version: 4, path: filepath.Join("utils", "upstream.py")},
+	{template: "http_client.py.tmpl", version: 2, path: filepath.Join("services", "http_client.py")},
+	{template: "circuit_breaker.py.tmpl", version: 2, path: filepath.Join("utils", "circuit_breaker.py")},
+	// Added in 3.16; upstream.py and http_client.py import it
+	{template: "metrics.py.tmpl", version: 1, path: filepath.Join("utils", "metrics.py"), userIfUnmarked: true, required: true},
 	{template: "authorize.py.tmpl", version: 1, path: filepath.Join("utils", "authorize.py"), userIfUnmarked: true},
 }
 
@@ -239,6 +241,38 @@ func printNodeMetricsHint(projectDir string, actions []runtimeAction, write bool
 	fmt.Println("      Express: app.use(metrics.expressMiddleware()) before the other middleware, and metrics.startServer() after app.listen(...)")
 	fmt.Println("      Fastify: metrics.fastifyHook(fastify) right after Fastify(...), and metrics.startServer() after fastify.listen(...)")
 	fmt.Println("   See the comment at the top of src/utils/metrics.js for the settings")
+}
+
+// printPythonMetricsHint tells the owner of a FastAPI project created before 3.16 how to turn on
+// the metrics that the runtime files now record. bffgen never edits requirements.txt or main.py.
+func printPythonMetricsHint(projectDir string, actions []runtimeAction, write bool) {
+	created := false
+	for _, a := range actions {
+		if a.Path == filepath.Join("utils", "metrics.py") && a.Action == "created" {
+			created = true
+		}
+	}
+	if !created {
+		return
+	}
+	if reqs, err := os.ReadFile(filepath.Join(projectDir, "requirements.txt")); err == nil && strings.Contains(string(reqs), "prometheus-client") {
+		return
+	}
+	version := ">=0.27.0,<1.0.0"
+	if manifest, err := registry.LoadManifest(); err == nil {
+		if v := manifest.GetVersion("python-fastapi", "prometheus-client"); v != "" {
+			version = v
+		}
+	}
+	verb := "records"
+	if !write {
+		verb = "would record"
+	}
+	fmt.Printf("📈 The runtime %s Prometheus metrics once prometheus-client is installed. To serve them on port 9464:\n", verb)
+	fmt.Printf("   1. add prometheus-client%s to requirements.txt and install it\n", version)
+	fmt.Println("   2. in main.py: from utils import metrics; app.add_middleware(metrics.MetricsMiddleware) after the other")
+	fmt.Println("      middleware, and in lifespan: server = metrics.start_server() before yield, metrics.stop_server(server) after")
+	fmt.Println("   See the docstring of utils/metrics.py for the settings")
 }
 
 // runtimeVersionOf returns the bffgen:runtime version in a file, or 0 if it has none

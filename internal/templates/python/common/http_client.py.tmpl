@@ -1,6 +1,6 @@
 """
 HTTP client for backend services
-Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
 bffgen ships a newer version and keeps your previous copy as http_client.py.bak.
 
 - Each attempt has its own timeout, covering the whole request including the body.
@@ -10,14 +10,18 @@ bffgen ships a newer version and keeps your previous copy as http_client.py.bak.
     UPSTREAM_TIMEOUT      the backend did not answer in time
     UPSTREAM_UNAVAILABLE  the backend could not be reached (connection refused, DNS, reset)
     UPSTREAM_ERROR        the backend answered with a 5xx status
+- Each attempt is recorded in http_client_request_duration_seconds (utils/metrics.py).
 """
 
 import asyncio
 import json
 import logging
+import time
 from typing import Any, Dict, Mapping, Optional
 
 import httpx
+
+from utils import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -106,12 +110,14 @@ class HttpClient:
         attempts = self.retries + 1 if method in RETRYABLE_METHODS else 1
 
         for attempt in range(1, attempts + 1):
+            start = time.perf_counter()
             try:
                 response = await asyncio.wait_for(
                     self.client.request(method, url, headers=headers, content=content),
                     timeout=self.timeout / 1000,
                 )
                 if response.status_code < 500:
+                    metrics.record_attempt(self.name, method, response.status_code, "", start)
                     return response
                 error = UpstreamError(
                     "UPSTREAM_ERROR",
@@ -125,6 +131,7 @@ class HttpClient:
                 )
             except httpx.TransportError:
                 error = UpstreamError("UPSTREAM_UNAVAILABLE", f"{self.name} is unreachable", self.name)
+            metrics.record_attempt(self.name, method, error.upstream_status, error.code, start)
 
             if attempt >= attempts:
                 raise error

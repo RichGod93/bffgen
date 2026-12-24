@@ -1,6 +1,6 @@
 # Design: metrics and tracing for generated BFFs, v3.16
 
-Status: accepted 2026-12-24, decisions 1–6 as recommended below. Step 1 (Node metrics) is implemented.
+Status: accepted 2026-12-24, decisions 1–6 as recommended below. Steps 1 (Node metrics) and 2 (Python metrics) are implemented.
 
 ## Goal
 
@@ -30,7 +30,11 @@ is the other half of v3.16 and has its own design.
 ### Metrics
 
 Libraries: `prom-client` 15 (Node; no OpenTelemetry needed for metrics, small, stable) and
-`prometheus_client` 0.27 (Python). Prometheus text format, scraped from `/metrics`.
+`prometheus_client` 0.27 (Python). Prometheus text format, scraped from `/metrics`; the Python
+server also answers OpenMetrics when the scraper's `Accept` header asks for it (the library's
+own negotiation). Python's metrics server is a thread in the application process, so it needs
+one process per container (uvicorn without `--workers`); multiprocess mode is not supported.
+Python process metrics (`process_*`) exist on Linux only (prometheus_client reads `/proc`).
 
 | Metric | Type | Labels |
 |---|---|---|
