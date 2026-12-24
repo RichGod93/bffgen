@@ -68,6 +68,8 @@ var pythonRuntimeFiles = []runtimeFile{
 var goRuntimeFiles = []runtimeFile{
 	{template: "upstream/upstream.go.tmpl", version: 2, path: filepath.Join("internal", "upstream", "upstream.go"), userIfUnmarked: true},
 	{template: "upstream/breaker.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "breaker.go"), userIfUnmarked: true},
+	// Added in 3.17: aggregates
+	{template: "upstream/aggregate.go.tmpl", version: 1, path: filepath.Join("internal", "upstream", "aggregate.go"), userIfUnmarked: true},
 	// Added in 3.16: JWT auth and roles, rate limiting, request IDs
 	{template: "bff/auth.go.tmpl", version: 1, path: filepath.Join("internal", "bff", "auth.go"), userIfUnmarked: true},
 	{template: "bff/ratelimit.go.tmpl", version: 1, path: filepath.Join("internal", "bff", "ratelimit.go"), userIfUnmarked: true},

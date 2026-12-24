@@ -1,0 +1,243 @@
+// Aggregates: one route that calls several backends in parallel.
+// Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+// bffgen ships a newer version and keeps your previous copy as aggregate.go.bak.
+//
+// Generated aggregate routes call Aggregate(sources, param). Every source is a GET through its
+// backend's Upstream (timeout, retries, circuit breaker), so an aggregate takes as long as its
+// slowest source. The answer is 200 with
+//
+//	{"data": {"<as>": <parsed body or null>}, "sources": {"<as>": "ok" | "<error code>"}}
+//
+// keys in source order. A failed source that is not required leaves its data null (partial
+// response, sent with Cache-Control: no-store); its code is UPSTREAM_TIMEOUT,
+// UPSTREAM_UNAVAILABLE, CIRCUIT_OPEN, UPSTREAM_ERROR, or UPSTREAM_CLIENT_ERROR for a 4xx answer.
+// A failed required source, or every source failing, fails the whole aggregate the same way as
+// a proxied route: 502/503/504, or the backend's 4xx passed through. When several sources
+// decide the response, the first one in source order wins.
+package upstream
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// CodeClientError is reported in "sources" for a source that answered with a 4xx status.
+const CodeClientError = "UPSTREAM_CLIENT_ERROR"
+
+// Source is one backend call of an aggregate.
+type Source struct {
+	As       string    // key of this source's data in the response
+	Upstream *Upstream // the backend
+	Path     string    // backend path with {name} parameters; may end in a query string
+	Required bool      // a failure fails the whole aggregate instead of leaving the data null
+}
+
+// jsonContentType matches application/json and types such as application/problem+json.
+var jsonContentType = regexp.MustCompile(`[/+]json\b`)
+
+// sourceResult is the outcome of one source: data (JSON) on success, the response for a 4xx
+// answer, or the error of a failed call.
+type sourceResult struct {
+	data     json.RawMessage
+	response *Response
+	err      *Error
+}
+
+func (s sourceResult) ok() bool { return s.data != nil }
+
+// Aggregate returns a handler that calls sources in parallel and combines their answers (see
+// the top of this file). Path parameters are filled with param(r, name), as for Proxy. Sources
+// get the forwarded request headers without If-None-Match and If-Modified-Since, and ask for
+// JSON; the client's query string is not forwarded.
+func Aggregate(sources []Source, param func(r *http.Request, name string) string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		value := func(name string) string {
+			if param == nil {
+				return ""
+			}
+			return param(r, name)
+		}
+		paths := make([]string, len(sources))
+		for i, source := range sources {
+			path, err := buildSourcePath(source.Path, value)
+			if err != nil {
+				slog.Error("aggregate misconfigured", "source", source.As, "error", err)
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+				return
+			}
+			paths[i] = path
+		}
+
+		header := RequestHeader(r)
+		header.Del("If-None-Match")
+		header.Del("If-Modified-Since")
+		header.Set("Accept", "application/json")
+
+		results := make([]sourceResult, len(sources))
+		var wg sync.WaitGroup
+		for i, source := range sources {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				results[i] = callSource(r, source.Upstream, paths[i], header.Clone())
+			}()
+		}
+		wg.Wait()
+		if r.Context().Err() != nil {
+			// the client went away; nobody is left to answer
+			return
+		}
+
+		allFailed := true
+		for _, result := range results {
+			if result.ok() {
+				allFailed = false
+				break
+			}
+		}
+		for i, result := range results {
+			if result.ok() || (!sources[i].Required && !allFailed) {
+				continue
+			}
+			if result.err != nil {
+				WriteError(w, result.err)
+			} else {
+				WriteResponse(w, result.response, r.Method)
+			}
+			return
+		}
+
+		var data, status bytes.Buffer
+		partial := false
+		for i, result := range results {
+			if i > 0 {
+				data.WriteByte(',')
+				status.WriteByte(',')
+			}
+			key := marshal(sources[i].As)
+			data.Write(key)
+			data.WriteByte(':')
+			status.Write(key)
+			status.WriteByte(':')
+			switch {
+			case result.ok():
+				data.Write(result.data)
+				status.Write(marshal("ok"))
+			case result.err != nil:
+				partial = true
+				data.WriteString("null")
+				status.Write(marshal(result.err.Code))
+			default:
+				partial = true
+				data.WriteString("null")
+				status.Write(marshal(CodeClientError))
+			}
+		}
+		if partial {
+			// a partial response must not be cached as if it were complete
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		body := `{"data":{` + data.String() + `},"sources":{` + status.String() + `}}`
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+// callSource makes one source's GET request. A cancelled request (the client went away) gives
+// an empty result, which Aggregate never sends.
+func callSource(r *http.Request, u *Upstream, path string, header http.Header) sourceResult {
+	resp, err := u.Send(r.Context(), http.MethodGet, path, header, nil)
+	if err != nil {
+		var upstreamErr *Error
+		if !errors.As(err, &upstreamErr) {
+			return sourceResult{}
+		}
+		if upstreamErr.Code == CodeCircuitOpen {
+			slog.Debug("backend call refused", "service", u.name, "method", http.MethodGet, "path", path, "code", upstreamErr.Code)
+		} else {
+			slog.Warn("backend call failed", "service", u.name, "method", http.MethodGet, "path", path,
+				"code", upstreamErr.Code, "error", upstreamErr.Message)
+		}
+		return sourceResult{err: upstreamErr}
+	}
+	if resp.Status >= 400 {
+		slog.Warn("backend answered with a client error", "service", u.name, "method", http.MethodGet, "path", path, "status", resp.Status)
+		return sourceResult{response: resp}
+	}
+	data, parseErr := parseBody(resp)
+	if parseErr != nil {
+		slog.Warn("backend call failed", "service", u.name, "method", http.MethodGet, "path", path,
+			"code", CodeError, "error", "invalid JSON")
+		return sourceResult{err: &Error{
+			Code:           CodeError,
+			Service:        u.name,
+			Message:        u.name + " returned invalid JSON",
+			UpstreamStatus: resp.Status,
+			Err:            parseErr,
+		}}
+	}
+	return sourceResult{data: data}
+}
+
+// parseBody gives a source's data as JSON: the body itself for a JSON content type, the body as
+// a JSON string otherwise, and null for an empty body or a 204, 205 or 304.
+func parseBody(resp *Response) (json.RawMessage, error) {
+	if len(resp.Body) == 0 || resp.Status == http.StatusNoContent ||
+		resp.Status == http.StatusResetContent || resp.Status == http.StatusNotModified {
+		return json.RawMessage("null"), nil
+	}
+	if !jsonContentType.MatchString(resp.Header.Get("Content-Type")) {
+		return marshal(string(resp.Body)), nil
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, resp.Body); err != nil {
+		return nil, err
+	}
+	return compact.Bytes(), nil
+}
+
+// marshal encodes a string as JSON without escaping <, > and &.
+func marshal(s string) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+// buildSourcePath fills the {name} parameters of a source path. Values in the path part are
+// escaped as path segments (BuildPath); values in the query string are escaped as query values,
+// so a value cannot add parameters of its own.
+func buildSourcePath(template string, param func(name string) string) (string, error) {
+	path, query, hasQuery := strings.Cut(template, "?")
+	path, err := BuildPath(path, param)
+	if err != nil || !hasQuery {
+		return path, err
+	}
+	var missing string
+	query = pathParam.ReplaceAllStringFunc(query, func(match string) string {
+		name := match[1 : len(match)-1]
+		value := param(name)
+		if value == "" {
+			missing = name
+			return match
+		}
+		return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
+	})
+	if missing != "" {
+		return "", fmt.Errorf("missing path parameter %q for backend path %s", missing, template)
+	}
+	return path + "?" + query, nil
+}

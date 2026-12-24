@@ -1,6 +1,6 @@
 # Design: Go aggregation with partial degradation (Go parity step G3), v3.17
 
-Status: draft for review, 2026-12-24.
+Status: accepted 2026-12-24, decisions 1–5 as recommended. Step 1 (runtime) implemented.
 
 ## Goal
 
@@ -193,3 +193,13 @@ One commit per step, with a go-ahead between steps:
    - (b) Remove it now: cleaner, but a command that disappears in a minor release can break scripts.
    - (c) Rewrite it to append an entry to `aggregates`: that is the future `add-aggregate` for all
      targets, and it widens G3.
+
+## Implementation notes (step 1)
+
+- In a source path's query string, parameter values are escaped as query values
+  (`url.QueryEscape`, with spaces as `%20`), so a value such as `a&b=c` cannot add parameters. The
+  path part uses `BuildPath` as `Proxy` does.
+- JSON bodies are compacted (`json.Compact`) and embedded as they are. Text bodies and keys are
+  encoded without HTML escaping, so `<`, `>` and `&` come out as Node.js writes them.
+- A mutation check (no failure decision for required sources, no `no-store`, path escaping in the
+  query) makes the unit tests fail as expected.
