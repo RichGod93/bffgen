@@ -211,6 +211,13 @@ curl http://localhost:8080/api/news/nytimes/headlines
 curl "http://localhost:8080/api/news/guardian/search?q=sports"
 ```
 
+### Compare two saved headline feeds
+
+[Run a local comparison after Express exits](overlap/README.md). The example
+uses synthetic responses from the two headline routes, so you can try it
+without API keys. It runs separately from the generated server and requires
+Node 24.24+ on 24.x or 26.15.1+ on 26.x.
+
 ## API Rate Limits
 
 - **NY Times:** 500 requests per day, 5 requests per minute
