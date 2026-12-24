@@ -444,6 +444,8 @@ func main() {
 		b.WriteString(`
 	// Backends, from bff.config.yaml. Each can be overridden with environment variables
 	// (<NAME>_URL, <NAME>_TIMEOUT, <NAME>_RETRIES, ...; see internal/upstream/upstream.go).
+	param := upstream.PathParam(chi.URLParam)
+
 `)
 	}
 	for _, backend := range backends {
@@ -456,7 +458,7 @@ func main() {
 			backend.BreakerEnabled, backend.FailureThreshold, goDuration(backend.ResetTimeoutMs))
 		b.WriteString("\t})\n")
 		for _, route := range backend.Routes {
-			fmt.Fprintf(&b, "\tr.%s(%q, %s.Proxy(%q, %q, chi.URLParam))\n", route.ChiMethod, route.Pattern, backend.Var, route.Method, route.Path)
+			fmt.Fprintf(&b, "\tr.%s(%q, %s.Proxy(%q, %q, param))\n", route.ChiMethod, route.Pattern, backend.Var, route.Method, route.Path)
 		}
 		b.WriteString("\n")
 	}

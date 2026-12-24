@@ -113,7 +113,7 @@ jobs:
           - { lang: nodejs-apollo, pkg-manager: npm, node: 24 }
           - { lang: nodejs-apollo, pkg-manager: pnpm, node: 24 }
           - { lang: nodejs-apollo, pkg-manager: yarn, node: 24 }
-          # Go: init -> generate -> build -> vet -> /health
+          # Go: init -> generate -> build -> vet -> routing and fault-tolerance checks (checks.js, BFF_CHECKS=go)
           - { lang: go-chi, pkg-manager: npm }
           - { lang: go-echo, pkg-manager: npm }
           - { lang: go-fiber, pkg-manager: npm }

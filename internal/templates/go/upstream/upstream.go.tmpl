@@ -230,9 +230,26 @@ func BuildPath(template string, param func(name string) string) (string, error) 
 	return path, nil
 }
 
+// PathParam adapts a router's parameter function for Proxy. When a request path holds escapes
+// Go would not write itself, such as %2F in /users/a%2Fb, r.URL.RawPath is set and routers that
+// match on it (Chi, Echo) return parameter values still escaped; PathParam unescapes them, so
+// Proxy encodes each value exactly once.
+func PathParam(param func(r *http.Request, name string) string) func(r *http.Request, name string) string {
+	return func(r *http.Request, name string) string {
+		value := param(r, name)
+		if r.URL.RawPath == "" {
+			return value
+		}
+		if unescaped, err := url.PathUnescape(value); err == nil {
+			return unescaped
+		}
+		return value
+	}
+}
+
 // Proxy returns a handler that forwards the request to method and path on the backend and
 // sends back its answer. path may contain {name} parameters, filled with param(r, name):
-// chi.URLParam with Chi, or (*http.Request).PathValue with http.ServeMux. The query string is
+// PathParam(chi.URLParam) with Chi, or (*http.Request).PathValue with http.ServeMux. The query string is
 // forwarded verbatim. A HEAD request stays a HEAD request.
 func (u *Upstream) Proxy(method, path string, param func(r *http.Request, name string) string) http.HandlerFunc {
 	method = strings.ToUpper(method)

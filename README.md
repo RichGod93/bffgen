@@ -38,7 +38,8 @@ curl localhost:8080/health
   same config, same output.
 <!-- readme:end:features -->
 
-Go support is experimental (a Chi proxy server; see [Go (experimental)](#go-experimental)).
+Go support is experimental (a Chi proxy server with timeouts, retries and circuit breakers; no auth yet;
+see [Go (experimental)](#go-experimental)).
 
 ---
 
@@ -126,7 +127,7 @@ cd my-go-bff && go mod tidy && go run .
 
 ### 🌐 **Multi-Runtime Support**
 
-- **Go (experimental)** - Chi proxy server with CORS and a health check; no auth, rate limiting or resilience yet. Echo and Fiber are accepted but generate the Chi server
+- **Go (experimental)** - Chi proxy server with CORS, a health check, timeouts, retries, circuit breakers and RFC 9110 errors; no auth, rate limiting or aggregation yet. Echo and Fiber are accepted but generate the Chi server
 - **Node.js Express** - Popular, flexible web framework
 - **Node.js Fastify** - Fast, schema-based framework
 - **Node.js GraphQL (Apollo Server 6 on Express 5)** - endpoints and aggregates as GraphQL fields, with the same auth and resilience ([details](docs/GRAPHQL_SUPPORT.md))
@@ -479,10 +480,38 @@ bffgen config reset
 `bffgen init --lang go` writes `main.go`, a [Chi](https://github.com/go-chi/chi) server with CORS, request
 logging, panic recovery and `GET /health`. `bffgen add-route` / `add-template` add endpoints to
 `bff.config.yaml`, and `bffgen generate` rewrites the server between its `// bffgen:begin` / `// bffgen:end`
-markers with one reverse-proxy route per endpoint (502 when the backend is unreachable).
+markers with one proxy route per endpoint, and writes `internal/upstream`, the bffgen runtime the routes
+use (standard library only). It behaves like the Node.js upstream runtime:
 
-Not implemented for Go yet: JWT auth, RBAC, rate limiting, timeouts, retries, circuit breakers and
-aggregation (the Node.js and Python targets have them). `--framework echo` and `--framework fiber` are
+- path parameters (`:id` or `{id}`) and the query string are forwarded; only `Accept`, `Accept-Language`,
+  `Authorization`, `If-Modified-Since`, `If-None-Match` (and `Content-Type` with a body) go to the backend,
+  and only `Cache-Control`, `Content-Type`, `ETag`, `Last-Modified`, `Location` come back
+- one client per backend with a per-attempt timeout, retries for GET/HEAD/OPTIONS and a circuit breaker
+- backend answers below 500 are passed through; failures are JSON errors: 504 `UPSTREAM_TIMEOUT`,
+  503 `UPSTREAM_UNAVAILABLE`, 503 `CIRCUIT_OPEN` (with `Retry-After`), 502 `UPSTREAM_ERROR` (backend body hidden)
+
+```yaml
+services:
+  users:
+    baseUrl: http://localhost:4001/api
+    timeout: 2s              # per attempt: a duration or ms (default: settings.timeout, else 10s)
+    retries: 1               # default: settings.retries, else 2
+    circuitBreaker: { enabled: true, failureThreshold: 3, resetTimeout: 5s }   # default 5 / 30s
+    endpoints:
+      - { name: getUser, path: /users/:id, method: GET, exposeAs: /api/users/:id }
+settings:
+  port: 8080
+  timeout: 10s
+```
+
+Environment variables override the config when the server starts: `PORT`, and per backend `<NAME>_URL`,
+`<NAME>_TIMEOUT` (ms), `<NAME>_RETRIES`, `<NAME>_CIRCUIT_FAILURE_THRESHOLD`, `<NAME>_CIRCUIT_RESET_TIMEOUT` (ms),
+where `<NAME>` is the backend name in upper case (`user-service` → `USER_SERVICE`). A newer bffgen
+replaces `internal/upstream` on `generate` and keeps the previous copy as `.bak`.
+
+Not implemented for Go yet: JWT auth, RBAC (`requiresAuth` and `roles` are accepted but not enforced;
+`generate` lists the unprotected endpoints), rate limiting, request IDs, aggregation and generated tests
+(the Node.js and Python targets have them). `--framework echo` and `--framework fiber` are
 accepted but generate the same Chi server. Projects created before 3.14.1 had a placeholder `main.go`
 that `generate` broke; `bffgen generate` replaces it (keeping `main.go.bak`).
 
@@ -509,6 +538,7 @@ curl -H "Authorization: Bearer <your-jwt-token>" http://localhost:8080/api/prote
 ```text
 my-go-bff/
 ├── main.go                 # Chi server and proxy routes (between bffgen markers)
+├── internal/upstream/      # bffgen runtime: timeouts, retries, circuit breaker (written by generate)
 ├── bff.config.yaml         # Service configuration
 ├── go.mod                  # Dependencies
 └── README.md               # Project docs

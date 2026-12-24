@@ -1,6 +1,6 @@
 # Design: Go upstream runtime (Go parity step G1), v3.15
 
-Status: accepted 2026-12-24 (all four decisions as recommended). Delivery steps 1-2 done.
+Status: accepted 2026-12-24 (all four decisions as recommended). Delivered (steps 1-3).
 
 ## Goal
 
@@ -134,6 +134,9 @@ regeneration, golangci-lint and generated tests (G4); Echo and Fiber servers (G5
 
 - HEAD requests are answered by GET routes through Chi's `middleware.GetHead` (as Express does); the
   runtime keeps them HEAD upstream.
+- Chi (and Echo) return parameter values still escaped when the request path has escapes Go would not
+  write itself (`r.URL.RawPath` set, e.g. `%2F`); `upstream.PathParam(chi.URLParam)` unescapes them so
+  each value is encoded once (found by the e2e "encoded slash" check).
 - Request bodies over 5 MiB (the Express limit) are answered with 413.
 - `settings.retries`, when present (including 0), is the default for backends without `retries`.
 - `generate` refuses configs that would not start or compile: unsupported methods, a backend parameter

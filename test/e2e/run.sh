@@ -6,9 +6,10 @@
 #   test/e2e/run.sh <nodejs-express|nodejs-fastify|nodejs-apollo|python-fastapi|go-chi|go-echo|go-fiber> <workdir>
 #
 # Go targets (experimental; the server is Chi for every framework) check that the project builds as
-# created by init and after a template's routes are generated, vets, serves /health and registers the
-# proxy routes. The HTTP checks in checks.js are for the Node.js and Python targets; Apollo projects
-# (nodejs-apollo) get the GraphQL counterparts in graphql-checks.js. Apollo projects need Node.js 24.9+.
+# created by init and after a template's routes are generated, then run the routing and
+# fault-tolerance part of checks.js (BFF_CHECKS=go: no auth, RBAC or aggregates yet) against the
+# e2e backends. Apollo projects (nodejs-apollo) get the GraphQL counterparts in graphql-checks.js
+# and need Node.js 24.9+.
 #
 # BFFGEN   CLI to test (default: bffgen on PATH)
 # PYTHON   interpreter for the FastAPI virtualenv (default: python3)
@@ -152,12 +153,16 @@ case "$lang" in
     step "go mod tidy" go mod tidy
     step "go build (with routes)" go build -o "$work/server" .
     step "go vet" go vet ./...
-    "$work/server" >"$work/server.log" 2>&1 & server=$!
-    trap 'kill $server 2>/dev/null' EXIT
-    step "serves /health" sh -c 'for _ in $(seq 100); do curl -fs localhost:8080/health >/dev/null && exit 0; sleep 0.2; done; exit 1'
-    # registered and proxied: no backend is running, so 503 UPSTREAM_UNAVAILABLE (an unknown route would be 404)
-    step "proxy route registered (503 without backend)" sh -c '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST localhost:8080/api/auth/login)" = 503 ]'
-    exit $status
+    # the e2e backends (fixtures.py) replace the template's: routing and fault-tolerance checks
+    python3 -I "$here/fixtures.py" go bff.config.yaml
+    step "bffgen generate (e2e backends)" "$bffgen" generate
+    step "bffgen generate --check (idempotent)" "$bffgen" generate --check
+    step "runtime written (internal/upstream)" sh -c 'grep -q "bffgen:runtime" internal/upstream/upstream.go internal/upstream/breaker.go'
+    step "go build (e2e backends)" go build -o "$work/server" .
+    step "go vet (e2e backends)" go vet ./...
+    step "gofmt clean" sh -c '[ -z "$(gofmt -l .)" ]'
+    start=(env PORT="$port" "$work/server")
+    export BFF_CHECKS=go
     ;;
   *) echo "unsupported language: $lang" >&2; exit 2 ;;
 esac

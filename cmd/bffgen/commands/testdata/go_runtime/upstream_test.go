@@ -162,6 +162,24 @@ func TestProxyPathQueryAndHeaders(t *testing.T) {
 	}
 }
 
+func TestPathParam(t *testing.T) {
+	// what a router matching on the raw path returns for /users/a%2Fb, and on the decoded path otherwise
+	raw := func(*http.Request, string) string { return "a%2Fb" }
+	decoded := func(*http.Request, string) string { return "a%b" }
+
+	req := httptest.NewRequest(http.MethodGet, "/users/a%2Fb", nil)
+	if req.URL.RawPath == "" {
+		t.Fatal("test request has no RawPath")
+	}
+	if got := PathParam(raw)(req, "id"); got != "a/b" {
+		t.Errorf("RawPath set: %q, want a/b", got)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/users/a%25b", nil)
+	if got := PathParam(decoded)(req, "id"); got != "a%b" {
+		t.Errorf("no RawPath: %q, want the value unchanged", got)
+	}
+}
+
 func TestProxyBodies(t *testing.T) {
 	b := newBackend(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")

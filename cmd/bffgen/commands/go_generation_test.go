@@ -52,9 +52,9 @@ func TestGenerateServerContent_Routes(t *testing.T) {
 		"orderServiceBackend := upstream.New(\"order-service\", upstream.Options{\n\t\tEnvKey:  \"ORDER_SERVICE\",\n\t\tBaseURL: \"https://orders.internal\",\n\t\tTimeout: 1500 * time.Millisecond,\n\t\tRetries: 0,\n\t\tBreaker: upstream.BreakerOptions{Enabled: false, FailureThreshold: 5, ResetTimeout: 30 * time.Second},",
 		"usersBackend := upstream.New(\"users\", upstream.Options{\n\t\tEnvKey:  \"USERS\",\n\t\tBaseURL: \"http://localhost:4001/api\",\n\t\tTimeout: 2 * time.Second,\n\t\tRetries: 1,\n\t\tBreaker: upstream.BreakerOptions{Enabled: true, FailureThreshold: 3, ResetTimeout: 5 * time.Second},",
 		// :id and {id} both registered in Chi's form; endpoints in config order
-		"\tr.Get(\"/api/users/{id}\", usersBackend.Proxy(\"GET\", \"/users/{id}\", chi.URLParam))\n" +
-			"\tr.Post(\"/api/users\", usersBackend.Proxy(\"POST\", \"/users\", chi.URLParam))\n" +
-			"\tr.Delete(\"/api/users/{userId}/orders/{orderId}\", usersBackend.Proxy(\"DELETE\", \"/users/{userId}/orders/{orderId}\", chi.URLParam))\n",
+		"\tr.Get(\"/api/users/{id}\", usersBackend.Proxy(\"GET\", \"/users/{id}\", param))\n" +
+			"\tr.Post(\"/api/users\", usersBackend.Proxy(\"POST\", \"/users\", param))\n" +
+			"\tr.Delete(\"/api/users/{userId}/orders/{orderId}\", usersBackend.Proxy(\"DELETE\", \"/users/{userId}/orders/{orderId}\", param))\n",
 		`port = "9090"`,
 		`ReadHeaderTimeout: 10 * time.Second,`,
 	} {
