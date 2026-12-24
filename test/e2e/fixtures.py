@@ -5,8 +5,8 @@ listens (unreachable backend). /api/admin/users requires the "admin" role (RBAC)
 The aggregates combine users/orders/products (all up), add a slow and an unreachable optional
 source (partial degradation), and fail every source (/api/broken).
 
-Go configs (bff.config.yaml) get the same backends without aggregates, which Go projects don't
-support yet; the file is written as JSON, which is valid YAML.
+Go configs (bff.config.yaml) get the same backends and aggregates, with services keyed by name;
+the file is written as JSON, which is valid YAML.
 
 usage: python3 fixtures.py node bffgen.config.json
        python3 fixtures.py python bffgen.config.py.json
@@ -68,15 +68,6 @@ def source(backend, upstream, key, required=False):
     return src
 
 
-if mode == "go":
-    # bff.config.yaml: services keyed by name; port and defaults in settings
-    services = {}
-    for backend in config["backends"]:
-        services[backend.pop("name")] = backend
-    with open(path, "w") as f:
-        json.dump({"services": services, "settings": {"port": 8080, "timeout": "10s"}}, f, indent=2)
-    sys.exit(0)
-
 p = "{id}" if mode == "python" else ":id"
 config["aggregates"] = [
     {"name": "dashboard", "exposeAs": f"/api/dashboard/{p}", "requiresAuth": True, "sources": [
@@ -97,5 +88,11 @@ config["aggregates"] = [
         source("users", "/users", "users"),
     ]},
 ]
+if mode == "go":
+    # bff.config.yaml: services keyed by name; port and defaults in settings
+    services = {}
+    for backend in config["backends"]:
+        services[backend.pop("name")] = backend
+    config = {"services": services, "aggregates": config["aggregates"], "settings": {"port": 8080, "timeout": "10s"}}
 with open(path, "w") as f:
     json.dump(config, f, indent=2)

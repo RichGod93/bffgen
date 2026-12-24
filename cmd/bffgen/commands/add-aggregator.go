@@ -14,13 +14,20 @@ import (
 
 var addAggregatorCmd = &cobra.Command{
 	Use:   "add-aggregator",
-	Short: "Add a data aggregator to your BFF",
-	Long: `Add a data aggregator that combines data from multiple backend services.
-	
+	Short: "Deprecated: add an aggregator to aggregators.json (not used by generate)",
+	Long: `Deprecated since 3.17 and to be removed in a later minor release.
+
+This command writes aggregators.json, which 'bffgen generate' does not read: it adds no routes.
+Define aggregates in the config instead ("aggregates" in bffgen.config.json, or in
+bff.config.yaml for Go); 'bffgen generate' turns each into a route that calls its sources in
+parallel. See docs/NODEJS_ROUTES.md#aggregates.
+
 Examples:
   bffgen add-aggregator                    # Interactive selection
   bffgen add-aggregator user-dashboard     # Quick add user dashboard
   bffgen add-aggregator ecommerce-catalog  # Quick add ecommerce catalog`,
+	Deprecated: `aggregators.json is not used by 'bffgen generate'. Define "aggregates" in the config instead
+(bffgen.config.json, or bff.config.yaml for Go); see docs/NODEJS_ROUTES.md#aggregates`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		var aggregatorName string
@@ -141,7 +148,8 @@ func addAggregator(aggregatorName string) error {
 	fmt.Println()
 	fmt.Printf("✅ Aggregator '%s' added successfully!\n", aggregatorName)
 	fmt.Printf("📁 Configuration saved to: aggregators.json\n")
-	fmt.Println("💡 Run 'bffgen generate' to update your Go code with aggregator routes")
+	fmt.Println("⚠️  'bffgen generate' does not read aggregators.json, so this adds no routes.")
+	fmt.Println("💡 Add the aggregate to \"aggregates\" in bff.config.yaml instead, then run 'bffgen generate'.")
 
 	return nil
 }

@@ -1,6 +1,6 @@
 # Design: Go aggregation with partial degradation (Go parity step G3), v3.17
 
-Status: accepted 2026-12-24, decisions 1–5 as recommended. Step 1 (runtime) implemented.
+Status: accepted 2026-12-24, decisions 1–5 as recommended. Delivered (steps 1-3).
 
 ## Goal
 
@@ -203,3 +203,13 @@ One commit per step, with a go-ahead between steps:
   encoded without HTML escaping, so `<`, `>` and `&` come out as Node.js writes them.
 - A mutation check (no failure decision for required sources, no `no-store`, path escaping in the
   query) makes the unit tests fail as expected.
+
+## Implementation notes (steps 2 and 3)
+
+- `goAggregates` hands `parseAggregates` the config in the JSON shape (`goConfigForAggregates`), so
+  Node.js and Go give the same error messages, prefixed `aggregates: `.
+- Aggregate routes come after the endpoint routes in the rate-limited group, separated by blank lines.
+- `add-aggregator` uses cobra's `Deprecated` field: a notice on every run, hidden from `--help`; its
+  closing message no longer claims that `generate` adds routes.
+- A 3.16 Go project regenerated with 3.17 gets `internal/upstream/aggregate.go` and no `.bak`; it builds,
+  vets, and `generate --check` is clean.

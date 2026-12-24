@@ -6,9 +6,8 @@
 #   test/e2e/run.sh <nodejs-express|nodejs-fastify|nodejs-apollo|python-fastapi|go-chi|go-echo|go-fiber> <workdir>
 #
 # Go targets (experimental; the server is Chi for every framework) check that the project builds as
-# created by init and after a template's routes are generated, then run the routing and
-# fault-tolerance part of checks.js (BFF_CHECKS=go: no auth, RBAC or aggregates yet) against the
-# e2e backends. Apollo projects (nodejs-apollo) get the GraphQL counterparts in graphql-checks.js
+# created by init and after a template's routes are generated, then run checks.js
+# (BFF_CHECKS=go: all of it except the Node.js demo login) against the e2e backends. Apollo projects (nodejs-apollo) get the GraphQL counterparts in graphql-checks.js
 # and need Node.js 24.9+.
 #
 # BFFGEN   CLI to test (default: bffgen on PATH)
@@ -210,7 +209,7 @@ case "$lang" in
     python3 -I "$here/fixtures.py" go bff.config.yaml
     step "bffgen generate (e2e backends)" "$bffgen" generate
     step "bffgen generate --check (idempotent)" "$bffgen" generate --check
-    step "runtime written (internal/upstream)" sh -c 'grep -q "bffgen:runtime" internal/upstream/upstream.go internal/upstream/breaker.go'
+    step "runtime written (internal/upstream)" sh -c 'grep -q "bffgen:runtime" internal/upstream/upstream.go && grep -q "bffgen:runtime" internal/upstream/breaker.go && grep -q "bffgen:runtime" internal/upstream/aggregate.go'
     step "go build (e2e backends)" go build -o "$work/server" .
     step "go vet (e2e backends)" go vet ./...
     step "gofmt clean" sh -c '[ -z "$(gofmt -l .)" ]'

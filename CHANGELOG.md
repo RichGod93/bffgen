@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Go (experimental): aggregates. `bff.config.yaml` takes a top-level `aggregates` list with the same
+  keys as `bffgen.config.json` (`name`, `exposeAs`, `requiresAuth`, `roles`, `sources` with `backend`,
+  `path`, `as`, `required`; `backend` names a key of `services`), checked by the same rules. `bffgen
+  generate` writes one `GET` route per aggregate in `main.go`, inside the rate-limited group, using
+  the new runtime file `internal/upstream/aggregate.go`. The sources are called in parallel through
+  their backend's client (timeout, retries, circuit breaker) and the answer is the same as in the
+  Node.js and FastAPI targets: `{"data", "sources"}` in config order; an optional source that fails
+  leaves its data `null` with its error code, sent with `Cache-Control: no-store`; a failed required
+  source, or every source failing, fails the request as a proxied route would (502/503/504, or the
+  backend's 4xx passed through; the first such source in config order decides). A backend used only
+  by aggregates needs no endpoints. Existing projects: `bffgen generate` adds `aggregate.go` (no other
+  runtime file changes). The Go e2e suite now runs all of `checks.js` except the Node.js demo login,
+  including the 16 aggregate checks. Design: `docs/design/GO_AGGREGATES_G3.md`.
+
 ### Changed
+- `bffgen convert` carries `aggregates` between `bffgen.config.json` and `bff.config.yaml` in both
+  directions; it used to drop them with a warning.
 - `docs/RELEASING.md`: merged release branches may be kept; deleting them is optional.
+
+### Deprecated
+- `bffgen add-aggregator` (Go projects): it writes `aggregators.json`, which `bffgen generate` has never
+  read, so it never added routes. It now says so when run, is hidden from `--help`, and will be
+  removed in a later minor release. Use `aggregates` in the config instead.
 
 ## [3.16.0] - 2026-12-24
 
