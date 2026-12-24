@@ -102,7 +102,8 @@ per-GraphQL-operation metrics, a Grafana dashboard (maybe as a docs example late
 
 1. **Metrics on by default** in new projects (`METRICS_ENABLED=false` turns them off), rather than an
    `init` flag. Recommended: metrics are what operators expect from a production BFF, `prom-client`
-   is small (2 dependencies: `tdigest`, `@opentelemetry/api`), and an opt-in flag would mean most projects never get them.
+   is small (2 dependencies: `tdigest`, `@opentelemetry/api`), and an opt-in flag would mean most
+   projects never get them.
 2. **Metrics on their own port**, `METRICS_PORT` 9464 (the OpenTelemetry Prometheus exporter's
    default), not `/metrics` on the public port. Recommended: route and backend names are not for the
    internet, and a separate port needs no auth, rate-limit exemption or CORS rules. Kubernetes and
