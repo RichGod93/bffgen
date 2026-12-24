@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 
+	"github.com/RichGod93/bffgen/v3/internal/registry"
 	"github.com/RichGod93/bffgen/v3/internal/scaffolding"
 	"github.com/RichGod93/bffgen/v3/internal/templates"
 	"github.com/RichGod93/bffgen/v3/internal/utils"
@@ -28,13 +30,18 @@ type runtimeFile struct {
 	// userIfUnmarked: bffgen never wrote this file without a marker (it was added in 3.8), so an
 	// existing file without one is the user's own and is never replaced
 	userIfUnmarked bool
+	// required: other runtime files require this one, so a file of the user's in its place stops
+	// ensureRuntimeFiles before anything is written (only meaningful with userIfUnmarked)
+	required bool
 }
 
 // nodeRuntimeFiles are written by init and kept current by generate
 var nodeRuntimeFiles = []runtimeFile{
-	{template: "upstream.js.tmpl", version: 4, path: filepath.Join("src", "utils", "upstream.js")},
-	{template: "service-base.js.tmpl", version: 2, path: filepath.Join("src", "services", "httpClient.js")},
-	{template: "circuit-breaker.js.tmpl", version: 1, path: filepath.Join("src", "utils", "circuit-breaker.js")},
+	{template: "upstream.js.tmpl", version: 5, path: filepath.Join("src", "utils", "upstream.js")},
+	{template: "service-base.js.tmpl", version: 3, path: filepath.Join("src", "services", "httpClient.js")},
+	{template: "circuit-breaker.js.tmpl", version: 2, path: filepath.Join("src", "utils", "circuit-breaker.js")},
+	// Added in 3.16; upstream.js and httpClient.js require it
+	{template: "metrics.js.tmpl", version: 1, path: filepath.Join("src", "utils", "metrics.js"), userIfUnmarked: true, required: true},
 	{template: "authorize.js.tmpl", version: 1, path: filepath.Join("src", "middleware", "authorize.js"), userIfUnmarked: true},
 	// Before 3.10 init wrote a framework-specific auth.js without a marker; it is replaced (with a backup)
 	{template: "auth.js.tmpl", version: 3, path: filepath.Join("src", "middleware", "auth.js")},
@@ -129,6 +136,16 @@ func ensureGoRuntimeFiles(projectDir string, write bool) ([]runtimeAction, error
 // alone, including any local edits. With write=false nothing is written and the returned
 // actions describe what would happen; earlier backups are never overwritten (see backupPath).
 func ensureRuntimeFiles(projectDir string, files []runtimeFile, render func(string) (string, error), write bool) ([]runtimeAction, error) {
+	for _, file := range files {
+		if !file.required {
+			continue
+		}
+		existing, err := os.ReadFile(filepath.Join(projectDir, file.path))
+		if err == nil && runtimeVersionOf(existing) == 0 {
+			return nil, fmt.Errorf("%s is your own file (no bffgen:runtime marker), but the bffgen runtime needs that path; rename it and run 'bffgen generate' again", file.path)
+		}
+	}
+
 	var actions []runtimeAction
 	for _, file := range files {
 		path := filepath.Join(projectDir, file.path)
@@ -189,6 +206,39 @@ func printRuntimeActions(actions []runtimeAction, write bool) {
 			fmt.Printf("✅ Created %s\n", a.Path)
 		}
 	}
+}
+
+// printNodeMetricsHint tells the owner of a project created before 3.16 how to turn on the
+// metrics that the runtime files now record. bffgen never edits package.json or src/index.js.
+func printNodeMetricsHint(projectDir string, actions []runtimeAction, write bool) {
+	created := false
+	for _, a := range actions {
+		if a.Path == filepath.Join("src", "utils", "metrics.js") && a.Action == "created" {
+			created = true
+		}
+	}
+	if !created {
+		return
+	}
+	if pkg, err := os.ReadFile(filepath.Join(projectDir, "package.json")); err == nil && strings.Contains(string(pkg), `"prom-client"`) {
+		return
+	}
+	version := "15.1.3"
+	if manifest, err := registry.LoadManifest(); err == nil {
+		if v := manifest.GetVersion("nodejs-express", "prom-client"); v != "" {
+			version = v
+		}
+	}
+	verb := "records"
+	if !write {
+		verb = "would record"
+	}
+	fmt.Printf("📈 The runtime %s Prometheus metrics once prom-client is installed. To serve them on port 9464:\n", verb)
+	fmt.Printf("   1. %s\n", projectPackageManager(projectDir).Add("prom-client@"+version))
+	fmt.Println("   2. in src/index.js: const metrics = require('./utils/metrics'); then")
+	fmt.Println("      Express: app.use(metrics.expressMiddleware()) before the other middleware, and metrics.startServer() after app.listen(...)")
+	fmt.Println("      Fastify: metrics.fastifyHook(fastify) right after Fastify(...), and metrics.startServer() after fastify.listen(...)")
+	fmt.Println("   See the comment at the top of src/utils/metrics.js for the settings")
 }
 
 // runtimeVersionOf returns the bffgen:runtime version in a file, or 0 if it has none

@@ -1,6 +1,6 @@
 # Design: metrics and tracing for generated BFFs, v3.16
 
-Status: draft for review (2026-12-24). Nothing here is implemented yet.
+Status: accepted 2026-12-24, decisions 1–6 as recommended below. Step 1 (Node metrics) is implemented.
 
 ## Goal
 
@@ -51,7 +51,12 @@ Libraries: `prom-client` 15 (Node; no OpenTelemetry needed for metrics, small, s
   If `prom-client` is not installed it does nothing, so upgraded runtime files never break a project
   that has not opted in (see decision 4).
 - Settings by environment variable: `METRICS_ENABLED` (default `true`), `METRICS_PORT` (default
-  `9464`, see decision 2), `METRICS_PATH` (default `/metrics`).
+  `9464`, see decision 2), `METRICS_HOST` (default: all interfaces), `METRICS_PATH` (default `/metrics`).
+- `http_request_method` is `_OTHER` for methods outside the standard set, as the conventions
+  prescribe. In Express, middleware mounted at a path that answers without a route (for example
+  `app.use('/graphql', …)`, or the rate limiter's 429 at `/api`) reports that mount path.
+- A file of the user's at `src/utils/metrics.js` (no runtime marker) stops `generate` before
+  anything is written, because `upstream.js` and `httpClient.js` require bffgen's copy.
 
 ### Tracing
 
@@ -98,7 +103,7 @@ per-GraphQL-operation metrics, a Grafana dashboard (maybe as a docs example late
 - Generated projects still pass lint, their own tests and `npm audit` / `pip-audit` with the new
   dependencies.
 
-## Decisions for review
+## Decisions (accepted 2026-12-24 as recommended)
 
 1. **Metrics on by default** in new projects (`METRICS_ENABLED=false` turns them off), rather than an
    `init` flag. Recommended: metrics are what operators expect from a production BFF, `prom-client`

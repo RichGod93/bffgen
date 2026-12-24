@@ -1,0 +1,256 @@
+/**
+ * Prometheus metrics
+ * Managed by bffgen (bffgen:runtime 1). `bffgen generate` replaces this file when
+ * bffgen ships a newer version and keeps your previous copy as metrics.js.bak.
+ *
+ * Records, with prom-client:
+ *   http_server_request_duration_seconds  histogram  http_request_method, http_route, http_response_status_code
+ *   http_client_request_duration_seconds  histogram  bff_backend, http_request_method, http_response_status_code,
+ *                                                    error_type (one sample per attempt, retries included)
+ *   bffgen_upstream_requests_total        counter    bff_backend, outcome (ok, client_error, UPSTREAM_TIMEOUT,
+ *                                                    UPSTREAM_UNAVAILABLE, UPSTREAM_ERROR, CIRCUIT_OPEN)
+ *   bffgen_circuit_breaker_state          gauge      bff_backend, state (closed, open, half_open): 1 for the current one
+ *   bffgen_aggregate_responses_total      counter    aggregate, result (complete, partial, failed)
+ * and prom-client's process and Node.js runtime metrics. The first two follow the OpenTelemetry
+ * HTTP semantic conventions (http.server.request.duration, http.client.request.duration).
+ * http_route is the route template (/api/users/:id), never the requested path.
+ *
+ * They are served in the Prometheus text format on a port of their own, not on the public one:
+ *   METRICS_ENABLED  false turns metrics off (default true)
+ *   METRICS_PORT     default 9464
+ *   METRICS_HOST     interface to listen on (default: all)
+ *   METRICS_PATH     default /metrics
+ * Without the prom-client package every function here does nothing, so the rest of the runtime
+ * works the same in projects that don't install it.
+ *
+ * Add metrics of your own to `registry`:
+ *   new client.Counter({ name: 'orders_total', help: '...', registers: [registry] })
+ */
+
+const http = require('http');
+const logger = require('./logger');
+
+let client = null;
+try {
+  client = require('prom-client');
+} catch (error) {
+  if (error.code !== 'MODULE_NOT_FOUND') {
+    throw error;
+  }
+}
+
+const enabled = client !== null && !['false', '0', 'no', 'off'].includes(String(process.env.METRICS_ENABLED).toLowerCase());
+
+// Boundaries recommended for http.server.request.duration and http.client.request.duration
+const DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10];
+
+// Other methods are reported as _OTHER, so clients cannot create new series at will
+const KNOWN_METHODS = new Set(['CONNECT', 'DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT', 'QUERY', 'TRACE']);
+
+const BREAKER_STATES = { CLOSED: 'closed', OPEN: 'open', HALF_OPEN: 'half_open' };
+
+const registry = enabled ? new client.Registry() : null;
+let defaultMetricsCollected = false;
+
+const serverDuration = enabled && new client.Histogram({
+  name: 'http_server_request_duration_seconds',
+  help: 'Duration of HTTP server requests.',
+  labelNames: ['http_request_method', 'http_route', 'http_response_status_code'],
+  buckets: DURATION_BUCKETS,
+  registers: [registry]
+});
+
+const clientDuration = enabled && new client.Histogram({
+  name: 'http_client_request_duration_seconds',
+  help: 'Duration of HTTP requests to backends, one sample per attempt.',
+  labelNames: ['bff_backend', 'http_request_method', 'http_response_status_code', 'error_type'],
+  buckets: DURATION_BUCKETS,
+  registers: [registry]
+});
+
+const upstreamRequests = enabled && new client.Counter({
+  name: 'bffgen_upstream_requests_total',
+  help: 'Backend calls by outcome, counted once per call after retries.',
+  labelNames: ['bff_backend', 'outcome'],
+  registers: [registry]
+});
+
+const breakerState = enabled && new client.Gauge({
+  name: 'bffgen_circuit_breaker_state',
+  help: 'Circuit breaker state per backend: 1 for the current state, 0 for the others.',
+  labelNames: ['bff_backend', 'state'],
+  registers: [registry]
+});
+
+const aggregateResponses = enabled && new client.Counter({
+  name: 'bffgen_aggregate_responses_total',
+  help: 'Aggregate responses: complete, partial (an optional source failed) or failed.',
+  labelNames: ['aggregate', 'result'],
+  registers: [registry]
+});
+
+function methodLabel(method) {
+  const upper = String(method || '').toUpperCase();
+  return KNOWN_METHODS.has(upper) ? upper : '_OTHER';
+}
+
+function seconds(start) {
+  return Number(process.hrtime.bigint() - start) / 1e9;
+}
+
+/**
+ * Route template of a request, or '' when it matched no route.
+ * Fastify: the route's URL. Express: the matched route's path below its router's mount path, or
+ * the mount path of middleware that answered without a route (e.g. app.use('/graphql', ...)).
+ */
+function routeOf(req) {
+  if (req.routeOptions) {
+    return req.routeOptions.url || '';
+  }
+  const base = req.baseUrl || '';
+  if (req.route && typeof req.route.path === 'string') {
+    return req.route.path === '/' && base ? base : base + req.route.path;
+  }
+  return base;
+}
+
+/**
+ * Express middleware recording http_server_request_duration_seconds. Use it before all others.
+ */
+function expressMiddleware() {
+  if (!enabled) {
+    return (req, res, next) => next();
+  }
+  return (req, res, next) => {
+    const start = process.hrtime.bigint();
+    res.once('finish', () => {
+      serverDuration.observe({
+        http_request_method: methodLabel(req.method),
+        http_route: routeOf(req),
+        http_response_status_code: res.statusCode
+      }, seconds(start));
+    });
+    next();
+  };
+}
+
+/**
+ * Add an onResponse hook to a Fastify instance recording http_server_request_duration_seconds.
+ * Call it before registering routes and plugins.
+ */
+function fastifyHook(fastify) {
+  if (!enabled) {
+    return;
+  }
+  fastify.addHook('onResponse', (request, reply, done) => {
+    serverDuration.observe({
+      http_request_method: methodLabel(request.method),
+      http_route: routeOf(request),
+      http_response_status_code: reply.statusCode
+    }, reply.elapsedTime / 1000);
+    done();
+  });
+}
+
+/**
+ * Record one attempt of a backend request (src/services/httpClient.js).
+ * @param {string} backend
+ * @param {string} method
+ * @param {number|undefined} status - backend status, undefined when there was no response
+ * @param {string} errorType - outcome code of a failed attempt, '' for a successful one
+ * @param {bigint} start - process.hrtime.bigint() when the attempt started
+ */
+function recordAttempt(backend, method, status, errorType, start) {
+  if (!enabled) {
+    return;
+  }
+  clientDuration.observe({
+    bff_backend: backend,
+    http_request_method: methodLabel(method),
+    http_response_status_code: status === undefined ? '' : status,
+    error_type: errorType
+  }, seconds(start));
+}
+
+/**
+ * Count a backend call by its outcome: ok, client_error, or the failure code
+ */
+function recordCall(backend, outcome) {
+  if (enabled) {
+    upstreamRequests.inc({ bff_backend: backend, outcome });
+  }
+}
+
+/**
+ * Set a backend's circuit breaker state: CLOSED, OPEN or HALF_OPEN
+ */
+function recordBreakerState(backend, state) {
+  if (!enabled) {
+    return;
+  }
+  for (const [name, label] of Object.entries(BREAKER_STATES)) {
+    breakerState.set({ bff_backend: backend, state: label }, name === state ? 1 : 0);
+  }
+}
+
+/**
+ * Count an aggregate response: complete, partial or failed
+ */
+function recordAggregate(req, result) {
+  if (enabled) {
+    aggregateResponses.inc({ aggregate: routeOf(req), result });
+  }
+}
+
+/**
+ * Serve the registry on METRICS_PORT. Returns the http.Server, or null when metrics are off.
+ * A metrics port that can't be opened is logged and leaves the BFF itself running.
+ */
+function startServer() {
+  if (!enabled) {
+    return null;
+  }
+  if (!defaultMetricsCollected) {
+    client.collectDefaultMetrics({ register: registry });
+    defaultMetricsCollected = true;
+  }
+  const port = Number(process.env.METRICS_PORT || 9464);
+  const host = process.env.METRICS_HOST || undefined;
+  const metricsPath = process.env.METRICS_PATH || '/metrics';
+  const server = http.createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://metrics');
+    if (pathname !== metricsPath || (req.method !== 'GET' && req.method !== 'HEAD')) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return res.end('Not Found\n');
+    }
+    registry.metrics().then((text) => {
+      res.writeHead(200, { 'content-type': registry.contentType });
+      res.end(req.method === 'HEAD' ? undefined : text);
+    }, (error) => {
+      logger.error(`Collecting metrics failed: ${error.message}`);
+      res.writeHead(500, { 'content-type': 'text/plain' });
+      res.end('Internal Server Error\n');
+    });
+  });
+  server.on('error', (error) => {
+    logger.error(`Metrics server on port ${port} failed: ${error.message}; the BFF keeps running without it`);
+  });
+  server.listen(port, host, () => {
+    logger.info(`📈 Metrics: http://${host || 'localhost'}:${server.address().port}${metricsPath}`);
+  });
+  return server;
+}
+
+module.exports = {
+  enabled,
+  registry,
+  client,
+  routeOf,
+  expressMiddleware,
+  fastifyHook,
+  recordAttempt,
+  recordCall,
+  recordBreakerState,
+  recordAggregate,
+  startServer
+};

@@ -171,6 +171,7 @@ func generateNodeJS() error {
 		}
 	}
 	printRuntimeActions(runtimeActions, write)
+	printNodeMetricsHint(".", runtimeActions, write)
 
 	fmt.Printf("📝 Generating %s routes, controllers and services for %d backends\n", framework, len(services)-min(len(aggregates), 1))
 	if len(aggregates) > 0 {

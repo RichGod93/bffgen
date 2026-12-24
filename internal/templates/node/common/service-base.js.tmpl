@@ -1,6 +1,6 @@
 /**
  * HTTP client for backend services
- * Managed by bffgen (bffgen:runtime 2). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 3). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as httpClient.js.bak.
  *
  * - Each attempt has its own timeout, covering the response body as well as the headers.
@@ -13,12 +13,14 @@
  * - Requests go through Node's http/https modules with one keep-alive connection pool per
  *   protocol, shared by all backends. Redirects are returned to the caller, not followed.
  *   Compressed bodies (gzip, deflate, br) are decoded.
+ * - Each attempt is recorded in http_client_request_duration_seconds (src/utils/metrics.js).
  */
 
 const http = require('http');
 const https = require('https');
 const zlib = require('zlib');
 const logger = require('../utils/logger');
+const metrics = require('../utils/metrics');
 
 const AGENTS = {
   'http:': new http.Agent({ keepAlive: true }),
@@ -167,10 +169,12 @@ class HttpClient {
 
     for (let attempt = 1; ; attempt++) {
       let error;
+      const start = process.hrtime.bigint();
       try {
         // The timeout covers the response body as well as the headers
         const result = await exchange(url, { method, headers, body, timeout: this.timeout });
         if (result.status < 500) {
+          metrics.recordAttempt(this.name, method, result.status, '', start);
           return result;
         }
         error = new UpstreamError('UPSTREAM_ERROR', `${this.name} returned ${result.status}`, {
@@ -182,6 +186,7 @@ class HttpClient {
           ? new UpstreamError('UPSTREAM_TIMEOUT', `${this.name} did not respond within ${this.timeout} ms`, { service: this.name, cause })
           : new UpstreamError('UPSTREAM_UNAVAILABLE', `${this.name} is unreachable`, { service: this.name, cause });
       }
+      metrics.recordAttempt(this.name, method, error.upstreamStatus, error.code, start);
 
       if (attempt >= attempts) {
         throw error;

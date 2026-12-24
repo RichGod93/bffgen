@@ -4,6 +4,8 @@ const { randomUUID } = require('crypto');
 const Fastify = require('fastify');
 // Requiring auth.js checks JWT_SECRET: in production the server won't start without a real one
 const { authenticate, signToken, demoLoginEnabled } = require('./middleware/auth');
+// Prometheus metrics, served on METRICS_PORT (9464) rather than the public port (src/utils/metrics.js)
+const metrics = require('./utils/metrics');
 
 const PORT = process.env.PORT || 8080;
 
@@ -30,6 +32,9 @@ async function buildApp() {
       } : undefined
     }
   });
+
+  // Request duration per route template, recorded for every response (before plugins and routes)
+  metrics.fastifyHook(fastify);
 
   // CORS configuration
   const corsOrigins = process.env.CORS_ORIGINS 
@@ -225,6 +230,13 @@ async function buildApp() {
 
 async function start() {
   const fastify = await buildApp();
+  const metricsServer = metrics.startServer();
+  fastify.addHook('onClose', (instance, done) => {
+    if (!metricsServer) {
+      return done();
+    }
+    metricsServer.close(() => done());
+  });
 
   // Graceful shutdown
   const closeGracefully = async (signal) => {

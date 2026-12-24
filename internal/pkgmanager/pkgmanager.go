@@ -130,6 +130,15 @@ func (m Manager) Install() string { return m.name() + " install" }
 // InstallArgs is Install as arguments for Command, for bffgen to run itself.
 func (m Manager) InstallArgs() []string { return append(m.Command(), "install") }
 
+// Add is the command that adds a dependency to package.json and installs it, e.g.
+// "npm install prom-client@15.1.3" or "pnpm add prom-client@15.1.3".
+func (m Manager) Add(spec string) string {
+	if m.name() == NPM {
+		return "npm install " + spec
+	}
+	return m.name() + " add " + spec
+}
+
 // FrozenInstall installs exactly what the lockfile says and fails if it is out of date (CI).
 func (m Manager) FrozenInstall() string {
 	switch m.Name {

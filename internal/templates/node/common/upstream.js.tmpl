@@ -1,6 +1,6 @@
 /**
  * Upstream proxy runtime
- * Managed by bffgen (bffgen:runtime 4). `bffgen generate` replaces this file when
+ * Managed by bffgen (bffgen:runtime 5). `bffgen generate` replaces this file when
  * bffgen ships a newer version and keeps your previous copy as upstream.js.bak.
  *
  * Generated routes call createUpstream(...).proxy(req, res, route) to forward a
@@ -31,11 +31,15 @@
  * Cache-Control: no-store). A failed required source, or every source failing, fails the whole
  * aggregate the same way as a proxied route: 502/503/504 as above, or the backend's 4xx passed
  * through. When several sources decide the response, the first one in config order wins.
+ *
+ * Backend calls, circuit breaker states and aggregate results are recorded as Prometheus
+ * metrics (src/utils/metrics.js).
  */
 
 const HttpClient = require('../services/httpClient');
 const CircuitBreaker = require('./circuit-breaker');
 const logger = require('./logger');
+const metrics = require('./metrics');
 
 const { UpstreamError } = HttpClient;
 const { CircuitOpenError } = CircuitBreaker;
@@ -219,17 +223,28 @@ class Upstream {
     this.breaker = circuitBreaker.enabled === false ? null : new CircuitBreaker({
       name,
       failureThreshold: envNumber(`${envKey}_CIRCUIT_FAILURE_THRESHOLD`, circuitBreaker.failureThreshold),
-      resetTimeout: envNumber(`${envKey}_CIRCUIT_RESET_TIMEOUT`, circuitBreaker.resetTimeout)
+      resetTimeout: envNumber(`${envKey}_CIRCUIT_RESET_TIMEOUT`, circuitBreaker.resetTimeout),
+      onStateChange: state => metrics.recordBreakerState(name, state)
     });
+    if (this.breaker) {
+      metrics.recordBreakerState(name, this.breaker.state);
+    }
   }
 
   /**
    * Send a request to the backend through the circuit breaker
    * @returns {Promise<{status: number, headers: Headers, body: Buffer}>}
    */
-  send(path, options) {
+  async send(path, options) {
     const call = () => this.client.send(path, options);
-    return this.breaker ? this.breaker.execute(call) : call();
+    try {
+      const response = await (this.breaker ? this.breaker.execute(call) : call());
+      metrics.recordCall(this.name, response.status >= 400 ? 'client_error' : 'ok');
+      return response;
+    } catch (error) {
+      metrics.recordCall(this.name, error instanceof UpstreamError || error instanceof CircuitOpenError ? error.code : 'error');
+      throw error;
+    }
   }
 
   /**
@@ -381,6 +396,7 @@ async function aggregate(req, res, sources) {
   const allFailed = results.every(result => !('data' in result));
   const decisive = results.find((result, i) => !('data' in result) && (sources[i].required || allFailed));
   if (decisive) {
+    metrics.recordAggregate(req, 'failed');
     return decisive.error ? sendError(res, decisive.error) : sendResponse(res, decisive.response, req.method);
   }
 
@@ -390,10 +406,12 @@ async function aggregate(req, res, sources) {
     body.data[as] = 'data' in result ? result.data : null;
     body.sources[as] = 'data' in result ? 'ok' : result.error ? result.error.code : 'UPSTREAM_CLIENT_ERROR';
   });
-  if (results.some(result => !('data' in result))) {
+  const partial = results.some(result => !('data' in result));
+  if (partial) {
     // A partial response must not be cached as if it were complete
     res.header('cache-control', 'no-store');
   }
+  metrics.recordAggregate(req, partial ? 'partial' : 'complete');
   return res.status(200).send(body);
 }
 
