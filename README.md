@@ -41,8 +41,8 @@ curl localhost:8080/health
   ([details](https://github.com/RichGod93/bffgen/blob/master/docs/OBSERVABILITY.md)).
 <!-- readme:end:features -->
 
-Go support is experimental (a Chi proxy server with JWT auth and roles, rate limiting, timeouts, retries
-and circuit breakers; no aggregation yet; see [Go (experimental)](#go-experimental)).
+Go support is experimental (a Chi proxy server with JWT auth and roles, rate limiting, timeouts, retries,
+circuit breakers and aggregation; see [Go (experimental)](#go-experimental)).
 
 ---
 
@@ -130,7 +130,7 @@ cd my-go-bff && go mod tidy && go run .
 
 ### 🌐 **Multi-Runtime Support**
 
-- **Go (experimental)** - Chi proxy server with CORS, a health check, JWT auth and roles, rate limiting, request IDs, timeouts, retries, circuit breakers and RFC 9110 errors; no aggregation yet. Echo and Fiber are accepted but generate the Chi server
+- **Go (experimental)** - Chi proxy server with CORS, a health check, JWT auth and roles, rate limiting, request IDs, timeouts, retries, circuit breakers, aggregation and RFC 9110 errors. Echo and Fiber are accepted but generate the Chi server
 - **Node.js Express** - Popular, flexible web framework
 - **Node.js Fastify** - Fast, schema-based framework
 - **Node.js GraphQL (Apollo Server 6 on Express 5)** - endpoints and aggregates as GraphQL fields, with the same auth and resilience ([details](docs/GRAPHQL_SUPPORT.md))
@@ -186,7 +186,7 @@ cd my-go-bff && go mod tidy && go run .
 - **Resilient Routes** - Generated routes (Express, Fastify and FastAPI) forward path params and query strings, with per-backend timeouts, retries for idempotent requests, a circuit breaker, and 502/503/504 on backend failure ([Node.js](docs/NODEJS_ROUTES.md), [Python](docs/PYTHON_SUPPORT.md#what-generated-routes-do))
 - **Metrics** - Prometheus metrics on port 9464 (not the public port): request latency per route template, backend calls by outcome, circuit breaker state, aggregate results (Express, Fastify, Apollo, FastAPI; [details](docs/OBSERVABILITY.md))
 - **Tracing** - `bffgen init --tracing` adds OpenTelemetry tracing, active once `OTEL_EXPORTER_OTLP_ENDPOINT` is set; every project forwards `traceparent` to its backends ([details](docs/OBSERVABILITY.md#tracing))
-- **Aggregation Routes** - `"aggregates"` in the config combine several backends in one `GET` endpoint, called in parallel; an optional backend that fails leaves its data `null` (partial response) instead of failing the request (Express, Fastify and FastAPI; [details](docs/NODEJS_ROUTES.md#aggregates))
+- **Aggregation Routes** - `"aggregates"` in the config combine several backends in one `GET` endpoint, called in parallel; an optional backend that fails leaves its data `null` (partial response) instead of failing the request (Express, Fastify, FastAPI and Go; [details](docs/NODEJS_ROUTES.md#aggregates))
 - **CLI Flags** - Non-interactive mode with full customization
 
 ### 🚀 **Infrastructure Scaffolding (NEW)**
@@ -503,6 +503,10 @@ runtime:
   `RATE_LIMIT_WINDOW` ms (default 15 minutes), `RateLimit-*` headers, 429 with `Retry-After`;
   `RATE_LIMIT=0` turns it off
 - `X-Request-ID` is kept when well formed, otherwise generated, returned and forwarded
+- `aggregates` (same keys as in `bffgen.config.json`; `backend` names a service) become `GET` routes
+  that call their sources in parallel and answer `{data, sources}`: an optional source that fails
+  leaves its data `null` (sent with `Cache-Control: no-store`), a failed required source fails the
+  request as a proxied route would ([details](docs/NODEJS_ROUTES.md#aggregates))
 - one client per backend with a per-attempt timeout, retries for GET/HEAD/OPTIONS and a circuit breaker
 - backend answers below 500 are passed through; failures are JSON errors: 504 `UPSTREAM_TIMEOUT`,
   503 `UPSTREAM_UNAVAILABLE`, 503 `CIRCUIT_OPEN` (with `Retry-After`), 502 `UPSTREAM_ERROR` (backend body hidden)
@@ -517,6 +521,15 @@ services:
     endpoints:
       - { name: getUser, path: /users/:id, method: GET, exposeAs: /api/users/:id }
       - { name: deleteUser, path: /users/:id, method: DELETE, exposeAs: /api/users/:id, roles: [admin] }
+  orders:
+    baseUrl: http://localhost:4002/api   # used only by the aggregate: no endpoints needed
+aggregates:
+  - name: dashboard
+    exposeAs: /api/dashboard/:id
+    requiresAuth: true
+    sources:
+      - { backend: users, path: /users/:id, as: user, required: true }
+      - { backend: orders, path: "/orders?userId=:id", as: orders }
 settings:
   port: 8080
   timeout: 10s
@@ -530,8 +543,9 @@ where `<NAME>` is the backend name in upper case (`user-service` → `USER_SERVI
 replaces `internal/upstream` and `internal/bff` on `generate` and keeps the previous copies as `.bak`.
 Go servers read the environment only (no `.env` file).
 
-Not implemented for Go yet: aggregation, metrics and tracing, and generated tests (the Node.js and Python
-targets have them). `--framework echo` and `--framework fiber` are
+Not implemented for Go yet: metrics and tracing, and generated tests (the Node.js and Python targets
+have them). `bffgen add-aggregator` is deprecated: it writes `aggregators.json`, which `generate`
+never read; use `aggregates` instead. `--framework echo` and `--framework fiber` are
 accepted but generate the same Chi server. Projects created before 3.14.1 had a placeholder `main.go`
 that `generate` broke; `bffgen generate` replaces it (keeping `main.go.bak`).
 
@@ -559,7 +573,7 @@ curl -H "Authorization: Bearer <your-jwt-token>" http://localhost:8080/api/prote
 ```text
 my-go-bff/
 ├── main.go                 # Chi server and proxy routes (between bffgen markers)
-├── internal/upstream/      # bffgen runtime: timeouts, retries, circuit breaker (written by generate)
+├── internal/upstream/      # bffgen runtime: timeouts, retries, circuit breaker, aggregates (written by generate)
 ├── internal/bff/           # bffgen runtime: JWT auth and roles, rate limiting, request IDs
 ├── bff.config.yaml         # Service configuration
 ├── go.mod                  # Dependencies

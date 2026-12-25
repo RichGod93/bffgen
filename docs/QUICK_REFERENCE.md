@@ -161,7 +161,7 @@ my-bff/
 ```
 my-bff/
 ├── main.go                # Chi server and proxy routes (bffgen generate updates it)
-├── internal/upstream/     # bffgen runtime: timeouts, retries, circuit breaker
+├── internal/upstream/     # bffgen runtime: timeouts, retries, circuit breaker, aggregates
 ├── internal/bff/          # bffgen runtime: JWT auth and roles, rate limiting, request IDs
 ├── go.mod
 └── bff.config.yaml

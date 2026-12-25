@@ -232,7 +232,9 @@ parameters in `exposeAs` and use them in the source paths instead.
 define, use the same `as` twice, or have the same path as another aggregate or a `GET` endpoint.
 With aggregates configured, no backend may be named `aggregates`. `bffgen generate-docs`
 documents aggregates in the OpenAPI spec. Python projects generate the same routes in
-`routers/aggregates_router.py`.
+`routers/aggregates_router.py`. Go projects take the same `aggregates` in `bff.config.yaml`
+(`backend` names a key of `services`; paths as `:id` or `{id}`) and generate the routes in `main.go`
+(runtime: `internal/upstream/aggregate.go`); see the README's Go section.
 
 For aggregation that needs your own logic (transforming or joining the data, calls that depend on
 each other), write a controller; see the [Node.js Aggregation Guide](NODEJS_AGGREGATION.md).

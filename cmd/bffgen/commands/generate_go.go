@@ -142,8 +142,8 @@ func generateGo() error {
 	if !checkMode && !dryRun {
 		fmt.Println("✅ Code generation completed!")
 		fmt.Printf("📁 Updated files:\n")
-		fmt.Println("   - main.go (server and proxy routes)")
-		fmt.Println("   - internal/upstream (bffgen runtime: timeouts, retries, circuit breaker)")
+		fmt.Println("   - main.go (server, proxy and aggregate routes)")
+		fmt.Println("   - internal/upstream (bffgen runtime: timeouts, retries, circuit breaker, aggregates)")
 		fmt.Println("   - internal/bff (bffgen runtime: JWT auth and roles, rate limiting, request IDs)")
 		if newRoutes > 0 {
 			fmt.Printf("   - Added %d new routes\n", newRoutes)
@@ -225,7 +225,7 @@ var goParamName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // goBackends resolves and validates the backends of a Go config, in name order with endpoints
 // in config order, so the same config always gives the same server. Backends without endpoints
-// are left out (main.go would not use them).
+// that no aggregate uses are left out (main.go would not use them).
 func goBackends(config *types.BFFConfig) ([]goBackend, error) {
 	if config == nil {
 		return nil, nil
@@ -236,12 +236,19 @@ func goBackends(config *types.BFFConfig) ([]goBackend, error) {
 	}
 	sort.Strings(names)
 
+	usedByAggregates := map[string]bool{}
+	for _, aggregate := range config.Aggregates {
+		for _, source := range aggregate.Sources {
+			usedByAggregates[source.Backend] = true
+		}
+	}
+
 	vars := map[string]string{}
 	routes := map[string]string{}
 	var backends []goBackend
 	for _, name := range names {
 		service := config.Services[name]
-		if len(service.Endpoints) == 0 {
+		if len(service.Endpoints) == 0 && !usedByAggregates[name] {
 			continue
 		}
 		backend := goBackend{Name: name, EnvKey: nodeEnvKey(name), BaseURL: service.BaseURL}
@@ -392,6 +399,105 @@ func goEndpointRoles(list []string) ([]string, error) {
 	return roles, nil
 }
 
+// goAggregate is one generated aggregate route
+type goAggregate struct {
+	Name    string
+	Pattern string // exposed path in Chi form, e.g. /api/dashboard/{id}
+	Auth    bool   // requiresAuth, or roles given
+	Roles   []string
+	Sources []goAggregateSource
+}
+
+// goAggregateSource is one backend call of a generated aggregate
+type goAggregateSource struct {
+	As, Backend string
+	Path        string // backend path with {name} parameters, may end in a query string
+	Required    bool
+}
+
+// goAggregates validates the aggregates of a Go config with the rules of bffgen.config.json
+// (parseAggregates) and returns them in config order, paths in Chi form.
+func goAggregates(config *types.BFFConfig) ([]goAggregate, error) {
+	if config == nil || len(config.Aggregates) == 0 {
+		return nil, nil
+	}
+	specs, err := parseAggregates(goConfigForAggregates(config), false)
+	if err != nil {
+		return nil, fmt.Errorf("aggregates: %w", err)
+	}
+	var aggregates []goAggregate
+	for _, spec := range specs {
+		for _, param := range routeParams(spec.Path) {
+			if !goParamName.MatchString(param) {
+				return nil, fmt.Errorf("aggregates: %s: path parameter %q must be letters, digits and _", spec.Path, param)
+			}
+		}
+		aggregate := goAggregate{
+			Name:    spec.Name,
+			Pattern: colonParam.ReplaceAllString(spec.Path, "{$1}"),
+			Auth:    spec.RequiresAuth,
+			Roles:   spec.Roles,
+		}
+		for _, source := range spec.Sources {
+			aggregate.Sources = append(aggregate.Sources, goAggregateSource{
+				As:       source.As,
+				Backend:  source.Backend,
+				Path:     colonParam.ReplaceAllString(source.Path, "{$1}"),
+				Required: source.Required,
+			})
+		}
+		aggregates = append(aggregates, aggregate)
+	}
+	return aggregates, nil
+}
+
+// goConfigForAggregates gives the parts of a Go config that parseAggregates checks in the
+// shape of bffgen.config.json: backends (name, endpoints' method and exposeAs) and aggregates.
+func goConfigForAggregates(config *types.BFFConfig) map[string]interface{} {
+	names := make([]string, 0, len(config.Services))
+	for name := range config.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	backends := []interface{}{}
+	for _, name := range names {
+		endpoints := []interface{}{}
+		for _, endpoint := range config.Services[name].Endpoints {
+			endpoints = append(endpoints, map[string]interface{}{"method": endpoint.Method, "exposeAs": endpoint.ExposeAs})
+		}
+		backends = append(backends, map[string]interface{}{"name": name, "endpoints": endpoints})
+	}
+
+	aggregates := []interface{}{}
+	for _, aggregate := range config.Aggregates {
+		entry := map[string]interface{}{"exposeAs": aggregate.ExposeAs, "requiresAuth": aggregate.RequiresAuth}
+		if aggregate.Name != "" {
+			entry["name"] = aggregate.Name
+		}
+		if aggregate.Method != "" {
+			entry["method"] = aggregate.Method
+		}
+		if aggregate.Roles != nil {
+			roles := make([]interface{}, len(aggregate.Roles))
+			for i, role := range aggregate.Roles {
+				roles[i] = role
+			}
+			entry["roles"] = roles
+		}
+		sources := []interface{}{}
+		for _, source := range aggregate.Sources {
+			src := map[string]interface{}{"backend": source.Backend, "path": source.Path, "required": source.Required}
+			if source.As != "" {
+				src["as"] = source.As
+			}
+			sources = append(sources, src)
+		}
+		entry["sources"] = sources
+		aggregates = append(aggregates, entry)
+	}
+	return map[string]interface{}{"backends": backends, "aggregates": aggregates}
+}
+
 // needsGoAuth reports whether any route requires a token
 func needsGoAuth(backends []goBackend) bool {
 	for _, backend := range backends {
@@ -413,10 +519,14 @@ func goStringList(list []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-// generateServerContent renders main.go: a Chi server with a health check and one proxy route per
-// endpoint, each backend served by internal/upstream (imported from modulePath). The output is
-// gofmt-formatted and depends only on the config.
+// generateServerContent renders main.go: a Chi server with a health check, one proxy route per
+// endpoint and one route per aggregate, each backend served by internal/upstream (imported from
+// modulePath). The output is gofmt-formatted and depends only on the config.
 func generateServerContent(config *types.BFFConfig, modulePath string) (string, error) {
+	aggregates, err := goAggregates(config)
+	if err != nil {
+		return "", err
+	}
 	backends, err := goBackends(config)
 	if err != nil {
 		return "", err
@@ -439,6 +549,9 @@ func generateServerContent(config *types.BFFConfig, modulePath string) (string, 
 	}
 	hasRoutes := len(backends) > 0
 	auth := needsGoAuth(backends)
+	for _, aggregate := range aggregates {
+		auth = auth || aggregate.Auth
+	}
 
 	var b strings.Builder
 	b.WriteString(`package main
@@ -541,6 +654,37 @@ func main() {
 				router = fmt.Sprintf("r.With(auth.Require(%s))", goStringList(route.Roles))
 			}
 			fmt.Fprintf(&b, "\t%s.%s(%q, %s.Proxy(%q, %q, param))\n", router, route.ChiMethod, route.Pattern, backend.Var, route.Method, route.Path)
+		}
+	}
+	if len(aggregates) > 0 {
+		vars := map[string]string{}
+		for _, backend := range backends {
+			vars[backend.Name] = backend.Var
+		}
+		b.WriteString("\n\t// Aggregates: sources called in parallel, a failed optional source leaves its data null\n")
+		b.WriteString("\t// (see internal/upstream/aggregate.go)\n")
+		for i, aggregate := range aggregates {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			label := ""
+			if aggregate.Name != "" {
+				label = " (" + aggregate.Name + ")"
+			}
+			router := "r"
+			if aggregate.Auth {
+				router = fmt.Sprintf("r.With(auth.Require(%s))", goStringList(aggregate.Roles))
+			}
+			fmt.Fprintf(&b, "\t// GET %s%s\n", aggregate.Pattern, label)
+			fmt.Fprintf(&b, "\t%s.Get(%q, upstream.Aggregate([]upstream.Source{\n", router, aggregate.Pattern)
+			for _, source := range aggregate.Sources {
+				fmt.Fprintf(&b, "\t\t{As: %q, Upstream: %s, Path: %q", source.As, vars[source.Backend], source.Path)
+				if source.Required {
+					b.WriteString(", Required: true")
+				}
+				b.WriteString("},\n")
+			}
+			b.WriteString("\t}, param))\n")
 		}
 	}
 	if hasRoutes {

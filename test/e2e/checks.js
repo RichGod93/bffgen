@@ -11,8 +11,7 @@ const signWith = (alg, hash, claims = {}) => {
 const sign = claims => signWith('HS256', 'sha256', claims);
 // Node projects also serve the demo login (NODE_ENV=test) and answer 401s with a code
 const node = process.env.BFF_CHECKS === 'node';
-// Go projects: routing, fault tolerance, request ids, auth and RBAC (401 codes as Node.js); no
-// demo login and no aggregates yet
+// Go projects: everything except the Node.js demo login
 const go = process.env.BFF_CHECKS === 'go';
 const token = sign({ role: 'user' });
 const auth = { authorization: `Bearer ${token}` };
@@ -151,7 +150,7 @@ const show = r => JSON.stringify({ status: r.status, body: r.body });
   r = await call('/api/users/42');
   check('other backends unaffected by an open breaker', r.status === 200, show(r));
 
-  if (!go) {
+  {
     // Aggregates (after the breaker checks: they add failures to the users/orders/products breakers)
     r = await call('/api/dashboard/42');
     check('aggregate: 3 sources combined -> 200', r.status === 200 && r.body.data.user.url === '/api/users/42' &&

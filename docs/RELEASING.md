@@ -11,7 +11,7 @@ release/v3.6.0  ──PR──▶  master  ──▶  tag v3.6.0 + GitHub releas
 | Branch | Purpose |
 |---|---|
 | `master` | Released code only. Every merge into it is a release. |
-| `release/vX.Y.Z` | All work for the next release, `X.Y.Z` being the version it will publish. One branch per release; delete it after merging (the merge does this). |
+| `release/vX.Y.Z` | All work for the next release, `X.Y.Z` being the version it will publish. One branch per release. It may be kept after merging (the tag `vX.Y.Z` marks the released commit, and nothing in the release reads old branches) or deleted. |
 | `dependabot/*` | Automated dependency PRs. Exempt from the naming check; they ship with the next release. |
 | `deps/versions-<date>` | Weekly update of the versions pinned for generated projects (`update-deps.yml`). Exempt from the naming check; they ship with the next release. |
 
@@ -92,8 +92,8 @@ releasing the next patch version.
   `NPM_TRUSTED_PUBLISHING` to `true` (*Settings → Secrets and variables → Actions → Variables*).
   The workflow never uses a long-lived npm token. While the variable is unset, the run summary
   shows the manual publish commands.
-- **GitHub**: enable *Settings → General → Automatically delete head branches*, so merged release
-  branches disappear.
+- **GitHub** (optional): *Settings → General → Automatically delete head branches* deletes merged
+  release branches. bffgen keeps them (off); either works.
 - **GitHub**: enable *Settings → Actions → General → Workflow permissions → Allow GitHub Actions to
   create and approve pull requests*, so the weekly `update-deps.yml` can open its pull request. Without
   it the workflow pushes the `deps/versions-<date>` branch and links it in the run summary.

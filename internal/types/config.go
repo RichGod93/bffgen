@@ -2,8 +2,28 @@ package types
 
 // BFFConfig represents the complete BFF configuration (bff.config.yaml, Go projects)
 type BFFConfig struct {
-	Services map[string]Service `yaml:"services"`
-	Settings Settings           `yaml:"settings"`
+	Services   map[string]Service `yaml:"services"`
+	Aggregates []Aggregate        `yaml:"aggregates,omitempty"`
+	Settings   Settings           `yaml:"settings"`
+}
+
+// Aggregate is a GET route that calls several backends in parallel and answers with their
+// combined responses. Same keys and meaning as "aggregates" in bffgen.config.json.
+type Aggregate struct {
+	Name         string            `yaml:"name,omitempty"`
+	ExposeAs     string            `yaml:"exposeAs"`         // path the BFF exposes, e.g. /api/dashboard/:id
+	Method       string            `yaml:"method,omitempty"` // only GET is allowed
+	RequiresAuth bool              `yaml:"requiresAuth,omitempty"`
+	Roles        []string          `yaml:"roles,omitempty"` // one of them is required; implies RequiresAuth
+	Sources      []AggregateSource `yaml:"sources"`
+}
+
+// AggregateSource is one backend call of an aggregate
+type AggregateSource struct {
+	Backend  string `yaml:"backend"`            // a key of services
+	Path     string `yaml:"path"`               // backend path; parameters come from exposeAs; may have a query
+	As       string `yaml:"as,omitempty"`       // key of its data in the response (default: backend)
+	Required bool   `yaml:"required,omitempty"` // a failure fails the aggregate instead of leaving null
 }
 
 // Service represents a backend service configuration. Timeout, Retries and CircuitBreaker
